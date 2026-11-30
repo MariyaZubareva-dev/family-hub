@@ -1,0 +1,20 @@
+name: iOS pilot build
+on:
+  push:
+    paths: ['ios/**', '.github/workflows/ios-testflight-pilot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  simulator-build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Build unsigned simulator app
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild -project FamilyHub.xcodeproj -scheme FamilyHub -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build

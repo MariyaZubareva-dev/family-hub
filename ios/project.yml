@@ -1,0 +1,27 @@
+name: FamilyHub
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  FamilyHub:
+    type: application
+    platform: iOS
+    sources: [FamilyHub]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.teamportal.familyhub
+        INFOPLIST_KEY_CFBundleDisplayName: Family Hub
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Info.plist
+      properties:
+        CKSharingSupported: true
+        UILaunchScreen: {}
+    entitlements:
+      path: FamilyHub.entitlements
+      properties:
+        com.apple.developer.icloud-services: [CloudKit]
+        com.apple.developer.icloud-container-identifiers: [iCloud.ru.teamportal.familyhub]
