@@ -25,6 +25,7 @@ ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
 RUN sed -i "s|https://dl-cdn.alpinelinux.org/alpine|${ALPINE_MIRROR%/}|g" /etc/apk/repositories \
     && apk add --no-cache \
     bash \
+    nodejs \
     icu-dev \
     libzip-dev \
     libpng-dev \
@@ -55,6 +56,7 @@ WORKDIR /var/www/html
 COPY --from=vendor /app/vendor ./vendor
 COPY . .
 COPY --from=web-push /app/node_modules ./web-push/node_modules
+RUN su-exec www-data node web-push/send.mjs generate-env >/dev/null
 
 COPY docker-entrypoint.sh /usr/local/bin/family-hub-entrypoint
 RUN chmod 755 /usr/local/bin/family-hub-entrypoint
