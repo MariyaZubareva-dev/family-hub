@@ -88,26 +88,39 @@ export function EmailLinkPanel() {
   const [step,setStep] = useState<'link'|'verify'>('link');
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
+  const [error,setError] = useState('');
+  const [verified,setVerified] = useState(false);
   if (!isTelegram()) return null;
   const submit = async (e:FormEvent) => {
-    e.preventDefault();setBusy(true);setMessage('');
+    e.preventDefault();
+    if (busy || verified) return;
+    setBusy(true);setMessage('');setError('');
     try {
       if(step==='link'){
         await authRequest('link-email',{email,password});
         setPassword('');setStep('verify');setMessage('Код отправлен на email.');
       }else{
         await authRequest('verify',{email,code});
-        setMessage('Email привязан. Можно входить с iPhone через Safari.');
+        setCode('');
+        setOpen(false);
+        setVerified(true);
       }
-    }catch(err){setMessage(err instanceof Error?err.message:'Не удалось выполнить действие.')}
+    }catch(err){setError(err instanceof Error?err.message:'Не удалось выполнить действие.')}
     finally{setBusy(false)}
   };
+  if (verified) return <div className="email-link">
+    <section className="browser-auth-notice" role="status" aria-label="Email привязан">
+      <strong>Email привязан</strong>
+      <p>Открой Family Hub с иконки на iPhone и войди с этим email и паролем. Откроется та же семья.</p>
+    </section>
+  </div>;
   return <div className="email-link">
-    <button className="email-link-toggle" type="button" onClick={()=>setOpen(!open)}>{open?'Закрыть':'Подключить вход по email'}</button>
+    <button className="email-link-toggle" type="button" disabled={busy} onClick={()=>setOpen(!open)}>{open?'Закрыть':'Подключить вход по email'}</button>
     {open&&<form onSubmit={submit}>
       <p>Привяжи email к текущему Telegram-аккаунту. Семья и данные сохранятся.</p>
-      <label>Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)}/></label>
+      <label>Email<input type="email" required readOnly={step==='verify'} value={email} onChange={e=>setEmail(e.target.value)}/></label>
       {step==='link'?<label>Новый пароль<input type="password" autoComplete="new-password" minLength={12} required value={password} onChange={e=>setPassword(e.target.value)}/></label>:<label>Код из письма<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={code} onChange={e=>setCode(e.target.value)}/></label>}
+      {error&&<p className="browser-auth-error" role="alert">{error}</p>}
       {message&&<p role="status">{message}</p>}
       <button type="submit" disabled={busy}>{busy?'Подождите…':step==='link'?'Отправить код':'Подтвердить email'}</button>
     </form>}
