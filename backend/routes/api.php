@@ -13,13 +13,14 @@ Route::prefix('v1')->group(function(){
 });
 Route::get('/auth/session', [\App\Http\Controllers\Api\BrowserAuthController::class, 'session'])->middleware('throttle:60,1');
 Route::middleware(BrowserOrTelegramAuthenticate::class)->group(function () {
+  Route::post('/realtime/ticket', [\App\Http\Controllers\Api\RealtimeController::class, 'ticket'])->middleware('throttle:30,1');
   Route::get('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'show']);
   Route::put('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'store'])->middleware('throttle:10,1');
   Route::delete('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'destroy'])->middleware('throttle:10,1');
   Route::post('/auth/logout', [\App\Http\Controllers\Api\BrowserAuthController::class, 'logout']);
   Route::post('/auth/link-email', [\App\Http\Controllers\Api\BrowserAuthController::class, 'link'])->middleware('throttle:3,1');
 });
-Route::middleware([BrowserOrTelegramAuthenticate::class, \App\Http\Middleware\FamilySectionAccess::class])->group(function(){
+Route::middleware([BrowserOrTelegramAuthenticate::class, \App\Http\Middleware\FamilySectionAccess::class, \App\Http\Middleware\BroadcastFamilyChange::class])->group(function(){
   Route::post('/credits/{credit}/payments',[\App\Http\Controllers\Api\CreditLedgerController::class,'storePayment']);
   Route::put('/credits/{credit}/schedule-payment',[\App\Http\Controllers\Api\CreditLedgerController::class,'markSchedulePayment']);
   Route::patch('/credit-payments/{payment}',[\App\Http\Controllers\Api\CreditLedgerController::class,'updatePayment']);

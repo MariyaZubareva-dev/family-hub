@@ -1,3 +1,4 @@
+import { useFamilyRealtime, useRealtimeRefresh } from './lib/realtime'
 import { familyHeaders, isTelegram, authRequest, setBrowserCsrf } from './lib/browserAuth'
 import { EmailLinkPanel } from './BrowserAuth'
 import { useEffect, useMemo, useState } from 'react'
@@ -117,6 +118,8 @@ export default function App(){
   const [financeTarget,setFinanceTarget]=useState<'overview'|'receipts'|'credits'|'cashback'>('overview')
   const [homeReceipt,setHomeReceipt]=useState<File|null>(null)
   const [accessError,setAccessError]=useState('')
+  const [familyId,setFamilyId]=useState<string|null>(null)
+  useFamilyRealtime(familyId)
   const [hasFamily,setHasFamily]=useState<boolean|null>(null)
   const [firstAction,setFirstAction]=useState<FirstAction|null>(null)
   const [onboardingActive,setOnboardingActive]=useState(false)
@@ -126,7 +129,7 @@ export default function App(){
     const result=await apiGet('/me')
     if(!result.data?.family)throw new Error('Не удалось загрузить семью. Попробуйте ещё раз.')
     const visibility={...ALL_VISIBLE,...result.data.family.visibility}
-    setAccess(visibility);setFamilyRole(result.data.family.role||'');setHasFamily(true)
+    setAccess(visibility);setFamilyRole(result.data.family.role||'');setHasFamily(true);setFamilyId(result.data.family.id)
     setFirstAction(created?action:null);setOnboardingActive(created)
     if(action==='calendar')setCalendarAction('EVENT')
     const target=action==='shopping'?'lists':action
@@ -141,7 +144,7 @@ export default function App(){
     let active=true
     const refreshAccess=()=>apiGet('/me').then(result=>{
       if(!active)return
-      setHasFamily(!!result.data?.family)
+      setHasFamily(!!result.data?.family);setFamilyId(result.data?.family?.id||null)
       setFamilyRole(result.data?.family?.role||'')
       const v={...ALL_VISIBLE,...result.data?.family?.visibility}
       setAccess(result.data?.family?v:{calendar:false,shopping:false,finance:false})
@@ -155,6 +158,8 @@ export default function App(){
     document.addEventListener('visibilitychange',onVisible)
     return ()=>{active=false;window.removeEventListener('focus',onVisible);window.removeEventListener('family-access-changed',refreshAccess);document.removeEventListener('visibilitychange',onVisible)}
   },[])
+
+  useRealtimeRefresh('family',()=>{window.dispatchEvent(new Event('family-access-changed'))})
 
 
   const totalExpense = useMemo(()=> CATS.reduce((s,c)=>s+c.amount,0),[])
@@ -233,6 +238,7 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
     }catch(e:any){setError(String(e.message||e).slice(0,180))}
     finally{setLoading(false)}
   }
+  useRealtimeRefresh('family',refresh,loading||!!busy||editingName||showInvite||!!confirmMember)
   useEffect(()=>{
     refresh()
     const onVisible=()=>{if(document.visibilityState==='visible')refresh()}

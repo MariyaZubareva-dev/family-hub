@@ -1,6 +1,10 @@
 teamportal.ru {
     encode gzip
 
+    handle /realtime {
+        reverse_proxy realtime:8080
+    }
+
     handle /api/* {
         reverse_proxy backend-nginx:80
     }

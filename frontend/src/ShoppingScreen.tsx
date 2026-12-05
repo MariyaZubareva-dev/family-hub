@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { familyHeaders } from './lib/browserAuth'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Field, Modal } from './FinanceScreen'
@@ -40,6 +41,7 @@ export default function ShoppingScreen({isAdmin=false,startInStore=false,onStart
     try{const [p,c]=await Promise.all([request(''),request('/categories')]);setItems(p.data||[]);setCategories(c.data||[])}
     catch(e){setError(errorText(e))}finally{setLoading(false)}
   }
+  useRealtimeRefresh('shopping',refresh,loading||!!busy||show,type!=='STORE')
   useEffect(()=>{void refresh()},[])
   const open=(item?:Purchase)=>{setEditing(item||null);setName(item?.name||'');setCategory(item?.category||'');setAmount(item?(item.unit_price??item.estimated_amount??''):'');setQuantity(String(item?.quantity??1));setDue(item?.due_date?.slice(0,10)||'');setCadence(String(item?.cadence_months||3));setFormError('');setAddingCategory(false);setCategoryName('');setCategoryError('');setShow(true)}
   const addCategory=async()=>{

@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import ReminderPushSettings from './ReminderPushSettings'
 import { Field, Help, Modal } from './FinanceScreen'
@@ -41,6 +42,7 @@ export default function CalendarScreen({initialKind,onActionConsumed}:{initialKi
     try{const [e,r,f]=await Promise.all([request('/events'),request('/reminders'),request('/family')]);setEvents(e.data||[]);setReminders(r.data||[]);setMembers(f.data?.members||[]);const zone=f.data?.timezone||DEFAULT_TIMEZONE;setTimezone(zone);if(!initialized.current){const p=zoneParts(new Date(),zone);setMonth(new Date(p.year,p.month-1,1));initialized.current=true}setResponsible(current=>current.length?current:[f.data?.current_member_id||f.data?.members?.[0]?.id].filter(Boolean))}
     catch(e){setError(errorText(e))}finally{setLoading(false)}
   }
+  useRealtimeRefresh('calendar',refresh,loading||saving||actionBusy||show||!!deleting)
   useEffect(()=>{void refresh()},[])
   const open=(value:Kind)=>{
     const input=zoneInput(new Date(Date.now()+3600000),timezone)

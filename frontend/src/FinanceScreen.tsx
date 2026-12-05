@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { familyHeaders } from './lib/browserAuth'
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
@@ -120,6 +121,7 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
       setCategories(c.data||[]);setAnalytics(a.data);setTransactions(t.data||[]);setAdmin(m.data?.family?.role==='ADMIN')
     } catch(e) {setError(errorText(e))} finally {setLoading(false)}
   }
+  useRealtimeRefresh('finance',refresh,loading||!!tx||addingCategory||saving)
   useEffect(()=>{void refresh()},[period])
   useEffect(()=>{if(initialExpense&&!loading&&!error){setTx({type:'EXPENSE'});onInitialExpenseConsumed?.()}},[initialExpense,loading,error])
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),7000);return()=>clearTimeout(t)},[notice])
@@ -210,6 +212,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const [receiptTotal,setReceiptTotal]=useState(''),[editIndex,setEditIndex]=useState<number|null>(null),[editMeta,setEditMeta]=useState(false),[deleting,setDeleting]=useState<any>(null)
   const [merchant,setMerchant]=useState(''),[date,setDate]=useState(today()),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
   const refresh=async()=>{try{const j=await request('/finance/receipts');setList(j.data||[])}catch(e){setError(errorText(e))}}
+  useRealtimeRefresh('finance',refresh,busy||!!receipt)
   useEffect(()=>{void refresh()},[])
   const select=(r:any)=>{
     setDirty(false)
@@ -331,6 +334,7 @@ function Credits({admin}:{admin:boolean}) {
   const [credits,setCredits]=useState<any[]>([]),[selected,setSelected]=useState(''),[adding,setAdding]=useState(false),[editCredit,setEditCredit]=useState(false)
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('')
   const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[])}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+  useRealtimeRefresh('finance',refresh,loading||adding||editCredit)
   useEffect(()=>{void refresh()},[])
   const credit=credits.find(c=>c.id===selected)||credits[0]
   return <div className="f-stack credits-screen"><Message text={error} error/><Message text={notice}/><section className="card"><Head title="Кредиты">{admin?<><button className="button secondary" onClick={()=>setAdding(true)}>＋ Добавить</button>{credit&&<button className="credit-icon-button" aria-label="Изменить условия кредита" onClick={()=>setEditCredit(true)}><CreditActionIcon kind="edit"/></button>}</>:<Help text="Кредиты и досрочные платежи добавляет администратор семьи."/>}</Head>
@@ -354,6 +358,7 @@ function Budget({categories,admin,onCategoryCreated,onSaved,income,expense}:{cat
   const [month,setMonth]=useState(today().slice(0,7)),[budget,setBudget]=useState<any>(null),[limit,setLimit]=useState(''),[limits,setLimits]=useState<Record<string,string>>({})
   const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false)
   const load=async()=>{setLoaded(false);setError('');try{const [year,m]=month.split('-');const j=await request(`/finance/budgets/${year}/${Number(m)}`),b=j.data?.budget;setBudget(b);setLimit(b?.total_limit!=null?String(b.total_limit):'');setLimits(Object.fromEntries((b?.categories||[]).map((c:any)=>[c.category_id,String(c.limit_amount)])))}catch(e){setError(errorText(e))}finally{setLoaded(true)}}
+  useRealtimeRefresh('finance',load,busy||editing)
   useEffect(()=>{void load()},[month])
   const save=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{await request('/finance/budgets/save','POST',{year:Number(month.slice(0,4)),month:Number(month.slice(5,7)),total_limit:Number(limit),categories:Object.entries(limits).filter(([,value])=>value!=='').map(([category_id,value])=>({category_id,limit_amount:Number(value)}))});setEditing(false);await load();onSaved('Лимиты бюджета сохранены.')}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   const hasLimit=!!budget?.id||Number(budget?.total_limit)>0

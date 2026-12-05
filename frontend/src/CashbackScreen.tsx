@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field, Help, Modal, request } from './FinanceScreen'
 import { bankKey, bestCashback, categoryKey, flattenCashback, isCurrentCashback, mergeCashback, ownerName, unitLabel, type CashbackBank, type CashbackEntry, type CashbackRow } from './lib/cashback'
@@ -28,6 +29,7 @@ function CashbackTable({rows,onOpen,label,winners=new Set<string>()}:{rows:Cashb
 
 export function CashbackSummary({onOpen}:{onOpen:()=>void}){
   const [banks,setBanks]=useState<CashbackBank[]>([]),[meta,setMeta]=useState<Meta|null>(null),[mine,setMine]=useState(false),[error,setError]=useState(''),[loading,setLoading]=useState(true),[retry,setRetry]=useState(0)
+  useRealtimeRefresh('finance',()=>setRetry(value=>value+1),loading)
   useEffect(()=>{let active=true;setLoading(true);setError('');request(endpoint).then(j=>{if(active){setBanks(j.data||[]);setMeta(j.meta||null)}}).catch(e=>{if(active)setError(failure(e))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[retry])
   const best=meta?bestCashback(flattenCashback(banks.filter(bank=>!mine||bank.created_by===meta.user_id)),meta.today,true).sort((a,b)=>categoryKey(a.category).localeCompare(categoryKey(b.category),'ru')):[]
   return <section className="card cb-summary" aria-label="Где выгоднее кешбэк"><div className="h-head"><h3>Где выгоднее кешбэк</h3><button className="h-link" onClick={onOpen}>Весь кешбэк →</button></div>
@@ -48,6 +50,7 @@ export default function CashbackScreen({initialFiles,onConsumed}:{initialFiles?:
     const version=++generation.current;setLoading(true);setError('')
     try{const j=await request(endpoint+(month?'?month='+month:''));if(version===generation.current){setBanks(j.data||[]);setMeta(j.meta);if(!month&&j.meta?.month)setMonth(j.meta.month)}}catch(e){if(version===generation.current)setError(failure(e))}finally{if(version===generation.current)setLoading(false)}
   }
+  useRealtimeRefresh('finance',load,busy||!!draft)
   useEffect(()=>{void load();return()=>{generation.current++}},[month])
   const currentMonth=month||meta?.month||''
   const catalog=meta?.banks||[]

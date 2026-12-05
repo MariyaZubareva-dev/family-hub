@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { useEffect, useRef, useState } from 'react'
 import { Help, Modal } from './FinanceScreen'
 import { DEFAULT_TIMEZONE, zoneInput, zoneParts } from './lib/timezone'
@@ -22,6 +23,7 @@ export default function HomeScreen(p:Props){
   }
   const [choosingReceipt,setChoosingReceipt]=useState(false)
   const takeReceipt=(file?:File)=>{if(file){setChoosingReceipt(false);p.onReceipt(file)}}
+  useRealtimeRefresh('all',()=>setRetry(value=>value+1),loading||adding||choosingReceipt)
   useEffect(()=>{
     let active=true
     const load=async()=>{

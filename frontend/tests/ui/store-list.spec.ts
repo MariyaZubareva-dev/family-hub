@@ -81,3 +81,33 @@ test('store list errors preserve draft and checkbox state; polling discovers new
   await expect(dialog.getByRole('alert')).toHaveText('Проверьте название товара.')
   await expect(dialog.getByLabel('Название',{exact:true})).toHaveValue('Хлеб')
 })
+
+test('the family socket refreshes the store list and waits for an open editor',async({page})=>{
+  const state=await mockStore(page)
+  let signal: (()=>void)|undefined
+  await page.route('**/api/v1/realtime/ticket',route=>route.fulfill({json:{ticket:'test-ticket'}}))
+  await page.routeWebSocket('**/realtime', route=>{
+    route.onMessage(message=>{
+      expect(message).toBe('test-ticket')
+      signal=()=>route.send(JSON.stringify({type:'changed',scope:'shopping'}))
+      route.send(JSON.stringify({type:'ready'}))
+    })
+  })
+
+  await page.goto('/?section=lists')
+  await expect(page.getByRole('checkbox',{name:'Куплено: Шампунь',exact:true})).toBeVisible()
+  await expect.poll(()=>!!signal).toBe(true)
+  state.items.push({id:'live',name:'Хлеб',is_completed:false})
+  signal?.()
+  await expect(page.getByRole('checkbox',{name:'Куплено: Хлеб',exact:true})).toBeVisible({timeout:2000})
+
+  await page.getByRole('button',{name:'＋ Добавить',exact:true}).click()
+  const editor=page.getByRole('dialog',{name:'Добавить товар',exact:true})
+  const name=editor.getByLabel('Название',{exact:true})
+  await name.fill('Несохранённый черновик')
+  state.items.push({id:'while-editing',name:'Молоко',is_completed:false})
+  signal?.()
+  await expect(name).toHaveValue('Несохранённый черновик')
+  await editor.getByRole('button',{name:'Закрыть',exact:true}).click()
+  await expect(page.getByRole('checkbox',{name:'Куплено: Молоко',exact:true})).toBeVisible({timeout:2000})
+})

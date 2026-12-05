@@ -18,6 +18,18 @@ services:
       backend-nginx:
         condition: service_started
 
+  realtime:
+    build: ./realtime
+    restart: unless-stopped
+    environment:
+      REALTIME_SECRET: ${REALTIME_SECRET:-}
+      REALTIME_ORIGIN: https://teamportal.ru
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   frontend:
     build:
       context: ./frontend

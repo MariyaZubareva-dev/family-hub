@@ -1,3 +1,4 @@
+import { useRealtimeRefresh } from './lib/realtime'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field, Modal, Transaction, request } from './FinanceScreen'
 
@@ -13,6 +14,7 @@ export default function PersonalFinanceScreen({categories,admin,onCategoryCreate
   const [income,setIncome]=useState<any>(undefined),[historyLimit,setHistoryLimit]=useState(20),[incomeLimit,setIncomeLimit]=useState(20)
   const [period,setPeriod]=useState('all')
   const load=async()=>{setLoading(true);setError('');try{setData((await request('/finance/personal')).data)}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+  useRealtimeRefresh('finance',load,loading)
   useEffect(()=>{void load()},[])
   const done=(text:string)=>{setNotice(text);void load();onChanged()}
   const pots:Pot[]=data?.pots||[],active=pots.filter(p=>!p.archived_at)
@@ -57,6 +59,8 @@ function MoveMoney({pot,kind,pots,available,onClose,onSaved}:{pot:Pot;kind:strin
 
 export function SavingsFamilyHistory() {
   const [rows,setRows]=useState<any[]>([]),[error,setError]=useState(''),[loading,setLoading]=useState(true)
-  useEffect(()=>{let active=true;request('/finance/savings-history').then(j=>{if(active)setRows(j.data||[])}).catch(e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[])
+  const [revision,setRevision]=useState(0)
+  useRealtimeRefresh('finance',()=>setRevision(value=>value+1),loading)
+  useEffect(()=>{let active=true;request('/finance/savings-history').then(j=>{if(active)setRows(j.data||[])}).catch(e=>{if(active)setError(errorText(e))}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[revision])
   return <section className="card"><h3>Переводы в накопления</h3><p className="muted">Последние 100 переводов. Названия копилок и заметки доступны только их владельцам.</p>{loading&&<p role="status">Загружаем переводы…</p>}{error&&<p role="alert">{error}</p>}{!loading&&!error&&!rows.length&&<p>Переводов пока нет.</p>}{rows.map(h=><div className="f-row" key={h.id}><div className="f-copy"><strong>{h.kind==='DEPOSIT'?'В личные накопления':'Возврат в бюджет'}</strong><small>{[h.first_name,h.last_name].filter(Boolean).join(' ')||h.username||'Участник семьи'} · {new Date(h.created_at).toLocaleDateString('ru-RU')}</small></div><b>{h.kind==='DEPOSIT'?'−':'+'}{money(h.amount)}</b></div>)}</section>
 }

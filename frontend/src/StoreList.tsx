@@ -1,3 +1,4 @@
+import { useRealtimeRefresh, isFamilyRealtimeConnected } from './lib/realtime'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field, Help, Modal, request } from './FinanceScreen'
 
@@ -27,12 +28,13 @@ export default function StoreList({refreshVersion,onBusyChange,initialAdd=false,
       if(version===revision.current)setLoading(false)
     }
   },[])
+  useRealtimeRefresh('shopping',()=>load(false),busy||show||loading)
   useEffect(()=>{void load();return()=>{revision.current++}},[load,refreshVersion])
   useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false)},[busy,onBusyChange])
   useEffect(()=>{
     if(busy||show)return
     const refresh=()=>{if(document.visibilityState==='visible')void load(false)}
-    const timer=window.setInterval(refresh,refreshIntervalMs)
+    const timer=window.setInterval(()=>{if(!isFamilyRealtimeConnected())refresh()},refreshIntervalMs)
     window.addEventListener('focus',refresh)
     document.addEventListener('visibilitychange',refresh)
     return()=>{

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\{Family,PlannedPurchase,StoreListItem};
+use App\Services\FamilyRealtime;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -32,6 +33,9 @@ class StoreListService
                     ]);
                 });
             });
+        if ($created > 0) {
+            FamilyRealtime::changed($familyId, 'shopping');
+        }
         return $created;
     }
 
