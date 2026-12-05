@@ -59,14 +59,13 @@ export default function ReminderPushSettings() {
         if (await device.subscription?.unsubscribe()) {
           setDevice({...device, subscription: null, config: {...device.config, subscribed: false}})
         }
-        setMessage('Уведомления на этом устройстве выключены.')
       } else {
         const key = applicationKey(device.config.public_key)
         const existingKey = device.subscription?.options.applicationServerKey
         if (existingKey && (existingKey.byteLength !== key.length || new Uint8Array(existingKey).some((byte, index) => byte !== key[index]))) {
           await device.subscription?.unsubscribe()
           setDevice({...device, subscription: null})
-          setMessage('Подписка обновлена. Нажмите «Включить уведомления» ещё раз.')
+          setMessage('Подписка обновлена. Включите переключатель ещё раз.')
           return
         }
         // Keep subscribe directly in the tap handler for iOS permission prompts.
@@ -77,7 +76,6 @@ export default function ReminderPushSettings() {
         setDevice({...device, subscription})
         await apiFetch('/web-push', {method: 'PUT', body: JSON.stringify(subscription.toJSON())})
         setDevice({...device, subscription, config: {...device.config, subscribed: true}})
-        setMessage('Уведомления о напоминаниях включены.')
       }
     } catch (failure) {
       setError(true)
@@ -92,9 +90,11 @@ export default function ReminderPushSettings() {
   }
 
   if (!device && !message) return null
-  return <section className="card" aria-label="Уведомления на iPhone">
-    {device && <button className="button secondary" type="button" disabled={busy} onClick={() => void change()}>
-      {enabled ? 'Выключить уведомления' : 'Включить уведомления'}
+  return <section className="card c-push-settings" aria-label="Уведомления на iPhone">
+    {device && <button className="c-push-switch" type="button" role="switch" aria-checked={enabled}
+      disabled={busy} onClick={() => void change()}>
+      <span>Уведомления о напоминаниях</span>
+      <span className="c-push-switch-track" aria-hidden="true" />
     </button>}
     {message && <p className={error ? 'c-message c-error' : 'c-message'} role={error ? 'alert' : 'status'}>{message}</p>}
   </section>

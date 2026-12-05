@@ -4,6 +4,14 @@
 .calendar-page .section-title{align-items:center;min-height:36px}
 .calendar-page .section-title h2{font-size:23px;line-height:1.2}
 .calendar-page .card{padding:14px;border-radius:16px;border-color:#E5E9E6;box-shadow:0 2px 8px #1A1E2206;overflow:visible}
+.calendar-page .c-push-settings{padding:4px 14px}
+.c-push-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:4px 0;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
+.c-push-switch:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+.c-push-switch-track{position:relative;flex:0 0 42px;height:24px;border-radius:20px;background:#D7DDE1}
+.c-push-switch-track::after{content:'';position:absolute;inset:3px auto auto 3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0002;transition:transform .15s}
+.c-push-switch[aria-checked=true] .c-push-switch-track{background:var(--primary)}
+.c-push-switch[aria-checked=true] .c-push-switch-track::after{transform:translateX(18px)}
+@media(prefers-reduced-motion:reduce){.c-push-switch-track::after{transition:none}}
 .c-icon{width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border:0;background:transparent;border-radius:9px;color:var(--primary);font-size:22px;cursor:pointer;padding:0}
 .c-icon:hover{background:#EAF4F0}
 .c-month-head{display:flex;align-items:center;gap:4px;margin-bottom:10px}
