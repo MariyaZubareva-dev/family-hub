@@ -1,10 +1,10 @@
 import { wallTimeToDate, zoneInput } from '../../src/lib/timezone'
 import { expect, test, type Page } from './auth-fixture'
 
-async function mockCalendar(page:Page,omitCreatedStatus=false){
+async function mockCalendar(page:Page,omitCreatedStatus=false,extraEvents:unknown[]=[]){
   await page.clock.install({time:new Date('2026-10-21T09:00:00Z')})
   const members=[{id:'m1',user:{first_name:'Мария'}},{id:'m2',user:{first_name:'Оченьдлинноеимяучастникасемьи'}}]
-  const events:any[]=[{id:'e1',title:'Длинное название семейного события для проверки на узком экране',description:'Подробности встречи',status:'SCHEDULED',start_at:'2026-10-21T12:00:00Z',responsible_member:members[1]},{id:'e2',title:'Другое событие',status:'SCHEDULED',start_at:'2026-10-22T12:00:00Z'}]
+  const events:any[]=[{id:'e1',title:'Длинное название семейного события для проверки на узком экране',description:'Подробности встречи',status:'SCHEDULED',start_at:'2026-10-21T12:00:00Z',responsible_member:members[1]},{id:'e2',title:'Другое событие',status:'SCHEDULED',start_at:'2026-10-22T12:00:00Z'},...extraEvents]
   const reminders:any[]=[{id:'r1',title:'Напоминание о заказе',description:'Взять паспорт',can_edit:true,can_complete:true,responsible_member_ids:['m1','m2'],status:'SCHEDULED',scheduled_at:'2026-10-21T14:00:00Z'}]
   const requests:{path:string;body:any}[]=[]
   await page.route('**/api/v1/**',async route=>{
@@ -12,10 +12,11 @@ async function mockCalendar(page:Page,omitCreatedStatus=false){
     let data:any=[]
     if(path.endsWith('/me'))data={family:{id:'f1',role:'ADMIN',visibility:{finance:true,shopping:true,calendar:true}}}
     else if(path.endsWith('/family'))data={members,current_member_id:'m1'}
-    else if(path.includes('/reminders/')){
-      const index=reminders.findIndex(x=>path.endsWith('/'+x.id))
-      if(req.method()==='DELETE'){reminders.splice(index,1);await route.fulfill({status:204});return}
-      const body=req.postDataJSON();requests.push({path,body});Object.assign(reminders[index],body);data=reminders[index]
+    else if(/\/(events|reminders)\//.test(path)){
+      const list=path.includes('/events/')?events:reminders
+      const index=list.findIndex(x=>path.endsWith('/'+x.id))
+      if(req.method()==='DELETE'){list.splice(index,1);await route.fulfill({status:204});return}
+      const body=req.postDataJSON();requests.push({path,body});Object.assign(list[index],body);data=list[index]
     }
     else if(path.endsWith('/events')||path.endsWith('/reminders')){
       const list=path.endsWith('/events')?events:reminders
@@ -201,4 +202,41 @@ test('reminder failures retain draft and state, permissions hide unavailable act
   await expect(page.getByRole('button',{name:/Изменить напоминание:/})).toHaveCount(0)
   await expect(page.getByRole('button',{name:/Удалить напоминание:/})).toHaveCount(0)
   await expect(page.getByText('Просрочено',{exact:true})).toBeVisible()
+})
+
+test('past meetings are collapsed and authorized meetings can be moved and deleted',async({page})=>{
+  await page.setViewportSize({width:320,height:740})
+  const requests=await mockCalendar(page,false,[
+    {id:'past',title:'Прошедшая встреча',status:'SCHEDULED',can_edit:true,start_at:'2026-10-21T07:00:00Z',end_at:'2026-10-21T08:30:00Z',responsible_member_ids:['m1']},
+    {id:'ongoing',title:'Текущая встреча',status:'SCHEDULED',can_edit:false,start_at:'2026-10-21T08:30:00Z',end_at:'2026-10-21T09:30:00Z'},
+  ])
+  await page.goto('/?section=calendar')
+  await expect(page.getByText('Текущая встреча',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Изменить встречу: Текущая встреча'})).toHaveCount(0)
+  await expect(page.getByText('Прошедшая встреча',{exact:true})).toBeHidden()
+  await page.getByText('Прошедшие встречи · 1',{exact:true}).click()
+  await page.getByRole('button',{name:'Изменить встречу: Прошедшая встреча'}).click()
+
+  const editor=page.getByRole('dialog',{name:'Изменить встречу'})
+  await expect(editor.getByLabel('Время',{exact:true})).toHaveValue('10:00')
+  await editor.getByLabel('Название',{exact:true}).fill('Перенесённая встреча')
+  await editor.getByLabel('Время',{exact:true}).fill('15:00')
+  await editor.getByRole('button',{name:'Сохранить',exact:true}).click()
+  await expect(editor).toHaveCount(0)
+  expect(requests.at(-1)).toMatchObject({path:'/api/v1/events/past',body:{
+    title:'Перенесённая встреча',start_at:'2026-10-21T12:00:00.000Z',end_at:'2026-10-21T13:30:00.000Z',
+  }})
+  expect(requests.at(-1)?.body).not.toHaveProperty('participant_member_ids')
+  await expect(page.getByText('Перенесённая встреча',{exact:true})).toBeVisible()
+
+  await page.getByRole('button',{name:'Удалить встречу: Перенесённая встреча'}).click()
+  const confirmation=page.getByRole('dialog',{name:'Удалить встречу?'})
+  await confirmation.getByRole('button',{name:'Отмена',exact:true}).click()
+  await expect(page.getByText('Перенесённая встреча',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'Удалить встречу: Перенесённая встреча'}).click()
+  await confirmation.getByRole('button',{name:'Удалить',exact:true}).click()
+  await expect(confirmation).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByText('Перенесённая встреча',{exact:true})).toHaveCount(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })

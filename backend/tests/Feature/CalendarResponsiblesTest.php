@@ -60,6 +60,29 @@ class CalendarResponsiblesTest extends TestCase
         }
     }
 
+    public function test_meeting_permissions_match_update_and_delete_access(): void
+    {
+        $item = $this->postJson('/api/v1/events', $this->payload('events'))->assertCreated()
+            ->assertJsonPath('data.can_edit', true)->json('data');
+        $url = '/api/v1/events/'.$item['id'];
+
+        $this->actingAs($this->two->user)->getJson('/api/v1/events')->assertOk()
+            ->assertJsonPath('data.0.can_edit', false);
+        $this->patchJson($url, ['title' => 'Изменение'])->assertForbidden();
+        $this->deleteJson($url)->assertForbidden();
+
+        $this->actingAs($this->owner)->patchJson($url, ['title' => 'Другое название'])->assertOk()
+            ->assertJsonPath('data.can_edit', true);
+        $event = Event::findOrFail($item['id']);
+        $event->updateQuietly(['source' => 'APPLE_CALENDAR']);
+        $this->getJson('/api/v1/events')->assertOk()->assertJsonPath('data.0.can_edit', false);
+        $this->deleteJson($url)->assertUnprocessable();
+        $event->updateQuietly(['source' => 'FAMILY_HUB']);
+
+        $this->deleteJson($url)->assertNoContent();
+        $this->getJson('/api/v1/events')->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_empty_duplicate_foreign_and_inactive_assignments_are_rejected(): void
     {
         foreach (['events', 'reminders'] as $resource) {
