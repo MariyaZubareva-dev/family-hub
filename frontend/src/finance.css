@@ -261,3 +261,9 @@
 @media (max-width:359px) { .f-pot-actions { grid-template-columns:1fr; } }
 
 .f-pot .f-progress i { background:var(--primary); }
+
+
+.f-category-list .f-copy { overflow-wrap: anywhere; }
+.f-category-actions { display: flex; flex-shrink: 0; gap: 2px; }
+.f-category-actions .f-icon { width: 36px; height: 44px; flex-basis: 36px; }
+.f-category-actions .f-icon:disabled { opacity: .35; cursor: default; }

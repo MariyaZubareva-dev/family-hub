@@ -17,7 +17,7 @@ class PlannedPurchaseController extends BaseApiController
         CategoryCatalog::ensureDefaults($member->family_id, $member->user_id);
         return response()->json(['data' => ExpenseCategory::query()
             ->where('family_id', $member->family_id)->where('transaction_type', 'EXPENSE')
-            ->where('status', 'ACTIVE')->orderBy('name')->get(['id', 'name'])]);
+            ->where('status', 'ACTIVE')->inDisplayOrder()->get(['id', 'name', 'sort_order'])]);
     }
 
     public function createCategory(Request $request): JsonResponse

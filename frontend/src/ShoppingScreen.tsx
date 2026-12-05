@@ -5,7 +5,7 @@ import './shopping.css'
 import StoreList from './StoreList'
 
 type Kind = 'LARGE'|'RECURRING'
-type Category = {id:string;name:string}
+type Category = {id:string;name:string;sort_order?:number}
 type Purchase = {id:string;type:Kind;name:string;category?:string;estimated_amount?:string;unit_price?:string|null;quantity?:number;due_date?:string;cadence_months?:number;creator?:{first_name?:string;username?:string}}
 const money=(n:unknown)=>`${Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`
 const dateLabel=(s:string)=>new Date(s.slice(0,10)+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'short',year:'numeric'})
@@ -46,7 +46,7 @@ export default function ShoppingScreen({isAdmin=false,startInStore=false,onStart
     if(busy)return
     if(!categoryName.trim()){setCategoryError('Введите название категории.');return}
     setBusy('category');setCategoryError('')
-    try{const j=await request('/categories',{name:categoryName.trim()});setCategories(c=>[...c.filter(x=>x.id!==j.data.id),j.data].sort((a,b)=>a.name.localeCompare(b.name,'ru')));setCategory(j.data.name);setAddingCategory(false);setCategoryName('')}
+    try{const j=await request('/categories',{name:categoryName.trim()});setCategories(c=>[...c.filter(x=>x.id!==j.data.id),j.data].sort((a,b)=>(a.sort_order??0)-(b.sort_order??0)||a.name.localeCompare(b.name,'ru')));setCategory(j.data.name);setAddingCategory(false);setCategoryName('')}
     catch(e){setCategoryError(errorText(e))}finally{setBusy('')}
   }
   const add=async(e:FormEvent)=>{
@@ -81,7 +81,7 @@ export default function ShoppingScreen({isAdmin=false,startInStore=false,onStart
       <form className="f-form s-purchase-form" onSubmit={add}>
         <div className="f-form-fields">
           <Field label="Название"><input value={name} onChange={e=>setName(e.target.value)} required maxLength={255} placeholder="Что купить" disabled={!!busy}/></Field>
-          <Field label="Категория"><select value={category} onChange={e=>{if(e.target.value==='__new__'){setAddingCategory(true);setCategoryError('')}else{setCategory(e.target.value);setAddingCategory(false)}}} disabled={!!busy}>{isAdmin&&<option value="__new__">＋ Добавить новую категорию</option>}<option value="" disabled>Выберите категорию</option>{categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></Field>
+          <Field label="Категория"><select value={category} onChange={e=>{if(e.target.value==='__new__'){setAddingCategory(true);setCategoryError('')}else{setCategory(e.target.value);setAddingCategory(false)}}} disabled={!!busy}>{isAdmin&&<option value="__new__">＋ Добавить новую категорию</option>}<option value="" disabled>Выберите категорию</option>{category&&!categories.some(c=>c.name===category)&&<option value={category}>{category}</option>}{categories.map(c=><option key={c.id} value={c.name}>{c.name}</option>)}</select></Field>
           <Field label={type==='RECURRING'?'Цена за штуку, ₽':'Сумма, ₽'}><input type="number" min="0" max="999999999999.99" step="0.01" inputMode="decimal" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="Не задана" disabled={!!busy}/></Field>
           {type==='RECURRING'&&<><Field label="Количество, шт."><input type="number" min="1" max="9999" step="1" inputMode="numeric" required value={quantity} onChange={e=>setQuantity(e.target.value)} disabled={!!busy}/></Field><Field label="Итого"><output aria-live="polite">{amount!==''&&quantity!==''?money(Math.round(Number(amount)*100)*Number(quantity)/100):'Не задано'}</output></Field></>}
           <Field label={type==='LARGE'?'Плановая дата':'Следующая дата'}><input type="date" value={due} onChange={e=>setDue(e.target.value)} required={type==='RECURRING'} disabled={!!busy}/></Field>

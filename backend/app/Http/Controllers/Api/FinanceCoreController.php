@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api;
 
 use App\Models\ExpenseCategory;
+use App\Services\Finance\CategoryCatalog;
+use App\Services\Finance\SavingsLedger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -48,7 +50,7 @@ class FinanceCoreController extends FinanceBaseController
 
         // Group by category (string) — enrich with ExpenseCategory meta
         $grouped = $expenseRows->groupBy('category');
-        $allCatsMeta = DB::table('expense_categories')->where('family_id', $familyId)->where('status','ACTIVE')->where('transaction_type','EXPENSE')->get()->keyBy(fn($c)=>mb_strtolower($c->name));
+        $allCatsMeta = DB::table('expense_categories')->where('family_id', $familyId)->whereNull('deleted_at')->where('transaction_type','EXPENSE')->get()->keyBy(fn($c)=>mb_strtolower($c->name));
 
         $chartAll = $grouped->map(function ($items, $category) use ($totalExpense, $allCatsMeta) {
             $amount = round((float) $items->sum('amount'), 2);
@@ -114,7 +116,7 @@ class FinanceCoreController extends FinanceBaseController
             'total_expense' => $totalExpense,
             'total_income' => $totalIncome,
             'balance' => $balance,
-            'available_cash' => \App\Services\Finance\SavingsLedger::available($familyId) / 100,
+            'available_cash' => SavingsLedger::available($familyId) / 100,
             // Modern fields
             'donut' => $donut,
             'ranked' => $ranked,
@@ -198,8 +200,8 @@ class FinanceCoreController extends FinanceBaseController
     public function categories(Request $request): JsonResponse
     {
         $m = $this->viewMembership($request);
-        \App\Services\Finance\CategoryCatalog::ensureDefaults($m->family_id, $m->user_id);
-        return response()->json(['data' => ExpenseCategory::query()->where('family_id', $m->family_id)->where('status', 'ACTIVE')->orderBy('name')->get()]);
+        CategoryCatalog::ensureDefaults($m->family_id, $m->user_id);
+        return response()->json(['data' => ExpenseCategory::query()->where('family_id', $m->family_id)->where('status', 'ACTIVE')->inDisplayOrder()->get()]);
     }
 
     public function createCategory(Request $request): JsonResponse
@@ -211,20 +213,130 @@ class FinanceCoreController extends FinanceBaseController
         ]);
         $d['name'] = trim($d['name']);
         abort_if($d['name'] === '', 422, 'Введите название категории.');
-        $exists = ExpenseCategory::withTrashed()->where('family_id', $m->family_id)->where('transaction_type', $d['transaction_type'])->whereRaw('LOWER(name) = ?', [mb_strtolower($d['name'])])->exists();
-        abort_if($exists, 422, 'Категория с таким названием уже существует.');
-        $category = ExpenseCategory::create([...$d, 'family_id' => $m->family_id, 'created_by' => $m->user_id, 'status' => 'ACTIVE']);
+        CategoryCatalog::ensureDefaults($m->family_id, $m->user_id);
+        $category = DB::transaction(function () use ($m, $d) {
+            SavingsLedger::lock($m->family_id);
+            $this->assertCategoryNameAvailable($m->family_id, $d['transaction_type'], $d['name']);
+            $lastPosition = ExpenseCategory::query()->where('family_id', $m->family_id)
+                ->where('transaction_type', $d['transaction_type'])->where('status', ExpenseCategory::ACTIVE)->max('sort_order');
+            return ExpenseCategory::create([...$d, 'sort_order' => $lastPosition ? $lastPosition + 1 : 0, 'family_id' => $m->family_id, 'created_by' => $m->user_id, 'status' => ExpenseCategory::ACTIVE]);
+        });
         return response()->json(['data' => $category], 201);
+    }
+
+    public function renameCategory(Request $request, string $category): JsonResponse
+    {
+        $m = $this->adminMembership($request);
+        $data = $request->validate(['name' => 'required|string|max:80'], [
+            'name.required' => 'Введите название категории.',
+            'name.max' => 'Название категории должно быть не длиннее 80 символов.',
+        ]);
+        $name = trim($data['name']);
+        abort_if($name === '', 422, 'Введите название категории.');
+
+        $updated = DB::transaction(function () use ($m, $category, $name) {
+            SavingsLedger::lock($m->family_id);
+            $entry = $this->catalogCategory($m->family_id, $category);
+            $this->assertCategoryNameAvailable($m->family_id, $entry->transaction_type, $name, $entry->id);
+
+            // Older operations and planned purchases can reference the category by name.
+            DB::table('finance_transactions')
+                ->where('family_id', $m->family_id)->where('type', $entry->transaction_type)
+                ->where(function ($query) use ($entry) {
+                    $query->where('category_id', $entry->id)
+                        ->orWhere(fn ($legacy) => $legacy->whereNull('category_id')->where('category', $entry->name));
+                })
+                ->update(['category' => $name, 'category_id' => $entry->id]);
+            if ($entry->transaction_type === 'EXPENSE') {
+                DB::table('planned_purchases')->where('family_id', $m->family_id)
+                    ->where('category', $entry->name)->update(['category' => $name]);
+            }
+            $entry->update(['name' => $name]);
+
+            return $entry;
+        });
+
+        return response()->json(['data' => $updated]);
+    }
+
+    public function deleteCategory(Request $request, string $category): JsonResponse
+    {
+        $m = $this->adminMembership($request);
+        DB::transaction(function () use ($m, $category) {
+            SavingsLedger::lock($m->family_id);
+            $entry = $this->catalogCategory($m->family_id, $category, includeArchived: true);
+            $entry->update(['status' => ExpenseCategory::ARCHIVED]);
+        });
+
+        return response()->json(null, 204);
+    }
+
+    public function reorderCategories(Request $request): JsonResponse
+    {
+        $m = $this->adminMembership($request);
+        $data = $request->validate([
+            'transaction_type' => 'required|in:EXPENSE,INCOME',
+            'category_ids' => 'required|array|list',
+            'category_ids.*' => 'required|string|distinct',
+            'previous_ids' => 'required|array|list',
+            'previous_ids.*' => 'required|string|distinct',
+        ]);
+
+        $ordered = DB::transaction(function () use ($m, $data) {
+            SavingsLedger::lock($m->family_id);
+            $categories = ExpenseCategory::query()->where('family_id', $m->family_id)
+                ->where('transaction_type', $data['transaction_type'])->where('status', ExpenseCategory::ACTIVE)
+                ->inDisplayOrder()->get()->keyBy('id');
+            $ids = $data['category_ids'];
+            $currentIds = $categories->keys()->all();
+            abort_if($data['previous_ids'] !== $currentIds || count($ids) !== count($currentIds) || array_diff($ids, $currentIds),
+                409, 'Список категорий изменился. Обновите финансы и повторите действие.');
+
+            return collect($ids)->map(function ($id, $index) use ($categories) {
+                $category = $categories->get($id);
+                $category->update(['sort_order' => $index + 1]);
+
+                return $category;
+            });
+        });
+
+        return response()->json(['data' => $ordered]);
+    }
+
+    private function catalogCategory(string $familyId, string $id, bool $includeArchived = false): ExpenseCategory
+    {
+        $query = ExpenseCategory::query()->where('family_id', $familyId)->whereKey($id);
+        if (!$includeArchived) {
+            $query->where('status', ExpenseCategory::ACTIVE);
+        }
+        $category = $query->first();
+        abort_unless($category, 404, 'Категория недоступна.');
+
+        return $category;
+    }
+
+    private function assertCategoryNameAvailable(string $familyId, string $type, string $name, ?string $exceptId = null): void
+    {
+        $exists = ExpenseCategory::withTrashed()->where('family_id', $familyId)->where('transaction_type', $type)
+            ->when($exceptId, fn ($query) => $query->where('id', '!=', $exceptId))
+            ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->exists();
+        abort_if($exists, 422, 'Категория с таким названием уже существует.');
     }
 
     public function saveBudget(Request $request): JsonResponse
     {
         $m = $this->adminMembership($request);
         $d = $request->validate(['year' => 'required|integer|between:2000,2100', 'month' => 'required|integer|between:1,12', 'total_limit' => 'required|numeric|min:0', 'categories' => 'array', 'categories.*.category_id' => 'required|string|distinct', 'categories.*.limit_amount' => 'required|numeric|min:0']);
-        foreach ($d['categories'] ?? [] as $cat) $this->activeCategory($m->family_id, $cat['category_id']);
         DB::transaction(function () use ($d, $m) {
+            SavingsLedger::lock($m->family_id);
             $budget = DB::table('budgets')->where(['family_id' => $m->family_id, 'year' => $d['year'], 'month' => $d['month']])->lockForUpdate()->first();
             $budgetId = $budget->id ?? (string) Str::ulid();
+            $existingIds = $budget ? DB::table('budget_categories')->where('budget_id', $budgetId)->pluck('category_id')->all() : [];
+            foreach ($d['categories'] ?? [] as $cat) {
+                if (!in_array($cat['category_id'], $existingIds, true)) {
+                    $this->activeCategory($m->family_id, $cat['category_id']);
+                }
+            }
             if ($budget) DB::table('budgets')->where('id', $budgetId)->update(['total_limit' => $d['total_limit'], 'updated_at' => now()]);
             else DB::table('budgets')->insert(['id' => $budgetId, 'family_id' => $m->family_id, 'year' => $d['year'], 'month' => $d['month'], 'total_limit' => $d['total_limit'], 'status' => 'ACTIVE', 'created_by' => $m->user_id, 'created_at' => now(), 'updated_at' => now()]);
             DB::table('budget_categories')->where('budget_id', $budgetId)->delete();
@@ -446,6 +558,7 @@ class FinanceCoreController extends FinanceBaseController
 
         $createdIds = [];
         DB::transaction(function() use ($d, $date, $m, $receipt, &$createdIds, $row) {
+            SavingsLedger::lock($m->family_id);
             $locked = DB::table('receipts')->where('id', $receipt)->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($locked, 404, 'Чек удалён или недоступен.');
             abort_if($locked->ocr_status === 'CONFIRMED', 409, 'Чек уже подтверждён.');
@@ -457,6 +570,9 @@ class FinanceCoreController extends FinanceBaseController
                 if ($amount <= 0) $amount = round($price,2);
                 $catName = $item['category'] ?? 'Покупки';
                 $catId = $this->resolveCategoryId($m->family_id, $catName, $item['category_id'] ?? null);
+                if ($catId) {
+                    $catName = ExpenseCategory::query()->findOrFail($catId)->name;
+                }
                 $id = (string) Str::ulid();
                 DB::table('finance_transactions')->insert([
                     'id'=>$id,

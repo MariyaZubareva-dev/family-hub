@@ -14,6 +14,18 @@ async function mockFinance(page:Page) {
     else if(path==='/finance/categories'){
       if(method==='POST')categories.push({id:'c'+categories.length,...body})
       data=method==='POST'?categories.at(-1):categories
+    }else if(path==='/finance/categories/order'){
+      const ordered=body.category_ids.map((id:string)=>categories.find(c=>c.id===id))
+      categories.splice(0,categories.length,...categories.filter(c=>c.transaction_type!==body.transaction_type),...ordered)
+      data=ordered
+    }else if(path.startsWith('/finance/categories/')){
+      const index=categories.findIndex(c=>c.id===path.split('/').at(-1))
+      if(method==='DELETE'){
+        categories.splice(index,1)
+        return route.fulfill({status:204})
+      }
+      categories[index].name=body.name
+      data=categories[index]
     }else if(path==='/finances'){
       if(method==='POST')transactions.unshift({id:'t'+transactions.length,...body})
       data=method==='POST'?transactions[0]:transactions
@@ -44,6 +56,41 @@ async function mockFinance(page:Page) {
   return {categories,transactions,credits,receipts,requests,setBudget:(value:any)=>{budget=value}}
 }
 const tab=(page:Page,name:string)=>page.getByRole('tab',{name,exact:true}).click()
+
+test('admin renames, reorders and removes categories on mobile',async({page})=>{
+  const state=await mockFinance(page)
+  await page.setViewportSize({width:320,height:640})
+  await page.goto('/?section=finance')
+  await tab(page,'Категории')
+  const panel=page.getByRole('tabpanel',{name:'Категории'})
+  const names=panel.locator('.f-category-list strong')
+  await expect(names).toHaveText(['Продукты','Покупки'])
+  await panel.getByRole('button',{name:'Изменить: Продукты'}).click()
+  const editor=page.getByRole('dialog',{name:'Изменить категорию'})
+  await editor.getByLabel('Название').fill('Продукты домой')
+  await editor.getByRole('button',{name:'Сохранить название'}).click()
+  await expect(names).toHaveText(['Продукты домой','Покупки'])
+
+  await panel.getByRole('button',{name:'Выше: Покупки'}).click()
+  await expect(names).toHaveText(['Покупки','Продукты домой'])
+  expect(state.requests.at(-1)).toMatchObject({
+    path:'/finance/categories/order',
+    body:{transaction_type:'EXPENSE',previous_ids:['e1','e2'],category_ids:['e2','e1']},
+  })
+  await page.getByRole('button',{name:'Обновить финансы'}).click()
+  await expect(names).toHaveText(['Покупки','Продукты домой'])
+
+  await panel.getByRole('button',{name:'Удалить: Продукты домой'}).click()
+  const confirmation=page.getByRole('dialog',{name:'Удалить категорию?'})
+  await confirmation.getByRole('button',{name:'Отмена'}).click()
+  await expect(names).toHaveCount(2)
+  await panel.getByRole('button',{name:'Удалить: Продукты домой'}).click()
+  await confirmation.getByRole('button',{name:'Удалить категорию'}).click()
+  await expect(names).toHaveText(['Покупки'])
+  await panel.getByRole('button',{name:'Доходы',exact:true}).click()
+  await expect(names).toHaveText(['ЗП','Премия','Другое'])
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+})
 
 test('monthly chart tooltips stay inside the viewport at both edges and after resize',async({page})=>{
   await mockFinance(page)
