@@ -9,3 +9,5 @@ storage/framework/views/*
 bootstrap/cache/*.php
 tests
 phpunit.xml
+
+web-push/node_modules

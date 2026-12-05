@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ReminderPushSettings from './ReminderPushSettings'
 import { Field, Help, Modal } from './FinanceScreen'
 import './calendar.css'
 import { calendarRequest as request } from './lib/calendarApi'
@@ -94,6 +95,7 @@ export default function CalendarScreen({initialKind,onActionConsumed}:{initialKi
     <div className="section-title"><h2>Календарь</h2><button className="c-icon" aria-label="Обновить календарь" onClick={()=>void refresh()} disabled={loading||actionBusy||saving}>↻</button></div>
     {error&&<div className="c-message c-error" role="alert">{error}</div>}
     {notice&&<div className="c-message" role="status">{notice}<button className="c-icon" aria-label="Закрыть уведомление" onClick={()=>setNotice('')}>×</button></div>}
+    <ReminderPushSettings />
     <section className="card c-month" aria-label="Календарь месяца">
       <div className="c-month-head"><button className="c-icon" aria-label="Предыдущий месяц" onClick={()=>moveMonth(-1)}>‹</button><h3 aria-live="polite">{month.toLocaleDateString('ru-RU',{month:'long',year:'numeric'})}</h3><button className="c-icon" aria-label="Следующий месяц" onClick={()=>moveMonth(1)}>›</button><button className="c-today" onClick={()=>{const p=zoneParts(new Date(),timezone);setMonth(new Date(p.year,p.month-1,1));setSelectedDay(today)}}>Сегодня</button></div>
       <div className="c-weekdays" aria-hidden="true">{['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(d=><span key={d}>{d}</span>)}</div>

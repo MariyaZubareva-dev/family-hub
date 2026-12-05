@@ -13,6 +13,9 @@ Route::prefix('v1')->group(function(){
 });
 Route::get('/auth/session', [\App\Http\Controllers\Api\BrowserAuthController::class, 'session'])->middleware('throttle:60,1');
 Route::middleware(BrowserOrTelegramAuthenticate::class)->group(function () {
+  Route::get('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'show']);
+  Route::put('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'store'])->middleware('throttle:10,1');
+  Route::delete('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'destroy'])->middleware('throttle:10,1');
   Route::post('/auth/logout', [\App\Http\Controllers\Api\BrowserAuthController::class, 'logout']);
   Route::post('/auth/link-email', [\App\Http\Controllers\Api\BrowserAuthController::class, 'link'])->middleware('throttle:3,1');
 });

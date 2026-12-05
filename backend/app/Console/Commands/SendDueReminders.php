@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Reminder;
 use App\Services\Notifications\TelegramNotificationService;
+use App\Services\Notifications\WebPushService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Carbon\CarbonImmutable;
@@ -11,7 +12,7 @@ use Carbon\CarbonImmutable;
 class SendDueReminders extends Command
 {
     protected $signature = 'family:send-reminders';
-    protected $description = 'Send due Family Hub reminders to Telegram users';
+    protected $description = 'Send due Family Hub reminders through Telegram and Web Push';
 
     public function handle(): int
     {
@@ -26,6 +27,7 @@ class SendDueReminders extends Command
                     ->whereBetween('scheduled_at', $window)->lockForUpdate()->first();
                 if (!$reminder) return 0;
                 TelegramNotificationService::notifyReminderDue($reminder);
+                WebPushService::forReminder($reminder);
                 $reminder->forceFill(['notification_sent_at' => now()])->save();
                 return 1;
             });

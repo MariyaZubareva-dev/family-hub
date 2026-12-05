@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Jobs;
+
+use App\Models\FamilyMember;
+use App\Models\Reminder;
+use App\Services\Notifications\WebPushService;
+use Carbon\CarbonImmutable;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Bus\Dispatchable;
+use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
+{
+    use Dispatchable, InteractsWithQueue, Queueable;
+
+    public int $tries = 3;
+    public int $uniqueFor = 900;
+    public array $backoff = [60, 180];
+
+    public function __construct(
+        public string $reminderId,
+        public string $subscriptionId,
+        public string $sessionHash,
+        public string $memberId,
+        public int $revision,
+        public string $scheduledAt,
+    ) {}
+
+    public function uniqueId(): string
+    {
+        return $this->deliveryKey().':'.$this->revision.':'.$this->sessionHash;
+    }
+
+    private function deliveryKey(): string
+    {
+        return 'web-push:'.$this->reminderId.':'.$this->subscriptionId.':'.$this->scheduledAt;
+    }
+
+    public function handle(WebPushService $webPush): void
+    {
+        if (!WebPushService::configured() || Cache::has($this->deliveryKey())) {
+            return;
+        }
+
+        $reminder = Reminder::find($this->reminderId);
+        $scheduledAt = CarbonImmutable::parse($this->scheduledAt);
+        $member = FamilyMember::find($this->memberId);
+        if (!$reminder || !$member || $member->family_id !== $reminder->family_id || !$member->canViewSection('calendar')
+            || $reminder->status !== 'SCHEDULED' || (int) $reminder->notification_revision !== $this->revision
+            || !$reminder->scheduled_at->equalTo($scheduledAt) || $scheduledAt->lt(now()->subMinutes(15))
+            || !in_array($member->id, $reminder->responsible_member_ids ?: [$reminder->responsible_member_id], true)) {
+            return;
+        }
+
+        $subscription = DB::table('web_push_subscriptions as push')
+            ->join('browser_sessions as session', 'session.token_hash', '=', 'push.session_hash')
+            ->where('push.id', $this->subscriptionId)->where('push.session_hash', $this->sessionHash)
+            ->where('session.user_id', $member->user_id)->where('session.expires_at', '>', now())
+            ->first(['push.endpoint', 'push.p256dh', 'push.auth', 'push.updated_at']);
+        if (!$subscription) {
+            return;
+        }
+
+        $status = $webPush->send($subscription, [
+            'title' => 'Family Hub',
+            'body' => 'Пора проверить напоминание в календаре.',
+            'tag' => hash('sha256', $this->deliveryKey()),
+        ]);
+
+        if ($status >= 200 && $status < 300) {
+            Cache::put($this->deliveryKey(), true, now()->addDay());
+        } elseif (in_array($status, [404, 410], true)) {
+            DB::table('web_push_subscriptions')->where('id', $this->subscriptionId)
+                ->where('session_hash', $this->sessionHash)->where('updated_at', $subscription->updated_at)->delete();
+        } elseif ($status === 0 || $status === 429 || $status >= 500) {
+            throw new \RuntimeException("Web Push delivery temporarily failed (status {$status}).");
+        } else {
+            Log::warning('Web Push delivery rejected.', ['status' => $status, 'reminder_id' => $this->reminderId]);
+        }
+    }
+}

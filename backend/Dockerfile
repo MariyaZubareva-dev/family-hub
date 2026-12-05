@@ -12,6 +12,12 @@ RUN composer install \
     --no-scripts
 
 
+FROM node:22-alpine AS web-push
+
+WORKDIR /app
+COPY web-push/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts
+
 FROM php:8.5-fpm-alpine
 
 ARG ALPINE_MIRROR=https://dl-cdn.alpinelinux.org/alpine
@@ -48,6 +54,7 @@ WORKDIR /var/www/html
 
 COPY --from=vendor /app/vendor ./vendor
 COPY . .
+COPY --from=web-push /app/node_modules ./web-push/node_modules
 
 COPY docker-entrypoint.sh /usr/local/bin/family-hub-entrypoint
 RUN chmod 755 /usr/local/bin/family-hub-entrypoint

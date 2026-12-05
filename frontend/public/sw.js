@@ -20,3 +20,19 @@ self.addEventListener('fetch', event => {
     event.respondWith(fetch(request).catch(() => caches.match(OFFLINE_URL)));
   }
 });
+
+self.addEventListener('push', event => {
+  let payload = {};
+  try { payload = event.data?.json() || {}; } catch { /* Show a generic reminder. */ }
+  event.waitUntil(self.registration.showNotification('Family Hub', {
+    body: typeof payload.body === 'string' ? payload.body : 'Проверьте напоминания в календаре.',
+    icon: '/icons/icon-192.png',
+    tag: typeof payload.tag === 'string' ? payload.tag : undefined,
+    data: { section: 'calendar' },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(new URL('/?section=calendar', self.location.origin).href));
+});
