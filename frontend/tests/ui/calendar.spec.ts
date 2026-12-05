@@ -9,6 +9,11 @@ async function mockCalendar(page:Page,omitCreatedStatus=false){
   const requests:{path:string;body:any}[]=[]
   await page.route('**/api/v1/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname
+    const isCalendarWrite=/\/(events|reminders)(\/|$)/.test(path)&&!['GET','HEAD','OPTIONS'].includes(req.method())
+    if(isCalendarWrite&&req.headers()['x-family-csrf']!=='playwright-test-csrf'){
+      await route.fulfill({status:419,json:{message:'Проверка безопасности не пройдена. Перезагрузите приложение.'}})
+      return
+    }
     let data:any=[]
     if(path.endsWith('/me'))data={family:{id:'f1',role:'ADMIN',visibility:{finance:true,shopping:true,calendar:true}}}
     else if(path.endsWith('/family'))data={members,current_member_id:'m1'}
