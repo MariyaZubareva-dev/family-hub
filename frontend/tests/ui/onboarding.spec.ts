@@ -4,6 +4,11 @@ async function setup(page: Page, options: { invited?: boolean; existing?: boolea
   const writes: string[] = []
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname, method = route.request().method()
+    if (method === 'POST' && path === '/api/v1/realtime/ticket') {
+      // A connection ticket does not change family data. Keep realtime offline in these tests.
+      await route.fulfill({ status: 503, json: { message: 'Realtime is unavailable.' } })
+      return
+    }
     let data: any = []
     if (method === 'POST') writes.push(path)
     if (path.endsWith('/me')) data = { family: member ? { id: 'f1', role: 'ADMIN', visibility: { calendar: true, shopping: true, finance: true } } : null }
