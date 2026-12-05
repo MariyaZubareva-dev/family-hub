@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field, Help, Modal, request } from './FinanceScreen'
 
 type Item={id:string;name:string;quantity?:string|null;notes?:string|null;is_completed:boolean;recurring_purchase_id?:string|null;recurring_due_date?:string|null}
 const endpoint='/planned-purchases/store-items'
+const refreshIntervalMs=5000
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Не удалось сохранить изменения. Попробуйте ещё раз.'
 
 export default function StoreList({refreshVersion,onBusyChange,initialAdd=false,onInitialAddConsumed}:{refreshVersion:number;onBusyChange:(busy:boolean)=>void;initialAdd?:boolean;onInitialAddConsumed?:()=>void}){
@@ -11,18 +12,35 @@ export default function StoreList({refreshVersion,onBusyChange,initialAdd=false,
   const [name,setName]=useState(''),[quantity,setQuantity]=useState(''),[notes,setNotes]=useState('')
   useEffect(()=>{if(initialAdd)onInitialAddConsumed?.()},[])
   const revision=useRef(0)
-  const load=async()=>{
-    const version=revision.current
-    try{const j=await request(endpoint);if(version===revision.current){setItems(j.data||[]);setError('')}}catch(e){if(version===revision.current)setError(errorText(e))}finally{if(version===revision.current)setLoading(false)}
-  }
-  useEffect(()=>{void load();return()=>{revision.current++}},[refreshVersion])
+  const pendingRequest=useRef<number|null>(null)
+  const load=useCallback(async(sync=true)=>{
+    if(!sync&&pendingRequest.current!==null)return
+    const version=++revision.current
+    pendingRequest.current=version
+    try{
+      const j=await request(sync?endpoint:endpoint+'?sync=0')
+      if(version===revision.current){setItems(j.data||[]);setError('')}
+    }catch(e){
+      if(version===revision.current)setError(errorText(e))
+    }finally{
+      if(pendingRequest.current===version)pendingRequest.current=null
+      if(version===revision.current)setLoading(false)
+    }
+  },[])
+  useEffect(()=>{void load();return()=>{revision.current++}},[load,refreshVersion])
   useEffect(()=>{onBusyChange(busy);return()=>onBusyChange(false)},[busy,onBusyChange])
   useEffect(()=>{
     if(busy||show)return
-    const refresh=()=>{if(document.visibilityState==='visible')void load()}
-    const timer=window.setInterval(refresh,30000);window.addEventListener('focus',refresh)
-    return()=>{clearInterval(timer);window.removeEventListener('focus',refresh)}
-  },[busy,show])
+    const refresh=()=>{if(document.visibilityState==='visible')void load(false)}
+    const timer=window.setInterval(refresh,refreshIntervalMs)
+    window.addEventListener('focus',refresh)
+    document.addEventListener('visibilitychange',refresh)
+    return()=>{
+      window.clearInterval(timer)
+      window.removeEventListener('focus',refresh)
+      document.removeEventListener('visibilitychange',refresh)
+    }
+  },[busy,show,load])
   const open=(item:Item|null)=>{revision.current++;setEditing(item);setName(item?.name||'');setQuantity(item?.quantity||'');setNotes(item?.notes||'');setFormError('');setShow(true)}
   const save=async(e:FormEvent)=>{
     e.preventDefault();if(busy||!name.trim())return

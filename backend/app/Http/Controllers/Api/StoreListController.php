@@ -10,8 +10,12 @@ class StoreListController extends BaseApiController
 {
     public function index(Request $request, StoreListService $service): JsonResponse
     {
-        $m=$this->membership($request); $service->sync($m->family_id);
-        return response()->json(['data'=>StoreListItem::where('family_id',$m->family_id)->orderBy('is_completed')->orderByDesc('created_at')->orderByDesc('id')->get()]);
+        $m=$this->membership($request);
+        if ($request->query('sync') !== '0') {
+            $service->sync($m->family_id);
+        }
+        return response()->json(['data'=>StoreListItem::where('family_id',$m->family_id)->orderBy('is_completed')->orderByDesc('created_at')->orderByDesc('id')->get()])
+            ->header('Cache-Control', 'private, no-store');
     }
     public function store(Request $request): JsonResponse
     {

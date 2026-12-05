@@ -3,13 +3,14 @@ import { expect,test,type Page } from './auth-fixture'
 async function mockStore(page:Page){
   const items:any[]=[{id:'auto1',name:'Шампунь',quantity:null,notes:null,is_completed:false,recurring_purchase_id:'p1',recurring_due_date:'2026-10-22'}]
   const writes:{method:string;body:any}[]=[]
+  const reads:string[]=[]
   await page.route('**/api/v1/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname,method=req.method()
     let data:any=[]
     if(path.endsWith('/me'))data={family:{id:'f1',role:'USER',visibility:{shopping:true,finance:true,calendar:true}}}
     else if(path.endsWith('/planned-purchases/categories'))data=[{id:'c1',name:'Продукты'}]
     else if(path.includes('/planned-purchases/store-items')){
-      if(method==='GET')data=items
+      if(method==='GET'){reads.push(new URL(req.url()).search);data=items}
       else{
         const body=method==='DELETE'?null:req.postDataJSON();writes.push({method,body})
         if(method==='POST'){data={id:'manual'+items.length,is_completed:false,...body};items.push(data)}
@@ -18,7 +19,7 @@ async function mockStore(page:Page){
     }
     await route.fulfill({json:{data}})
   })
-  return {items,writes}
+  return {items,writes,reads}
 }
 
 for(const width of [320,393,768])test(`store list edits, checkboxes, undo and removal persist at ${width}px`,async({page})=>{
@@ -62,8 +63,9 @@ test('store list errors preserve draft and checkbox state; polling discovers new
   await page.goto('/?section=lists');await expect(page.getByRole('tab',{name:'Магазин',exact:true})).toHaveAttribute('aria-selected','true')
   await expect(page.getByRole('checkbox',{name:'Куплено: Шампунь',exact:true})).toBeVisible()
   state.items.push({id:'auto2',name:'Бумага',is_completed:false,recurring_purchase_id:'p2'})
-  await page.clock.runFor(31000)
+  await page.clock.runFor(5000)
   await expect(page.getByRole('checkbox',{name:'Куплено: Бумага',exact:true})).toBeVisible()
+  expect(state.reads.filter(Boolean)).toEqual(['?sync=0'])
   state.items.push({id:'manual-extra',name:'Салфетки',is_completed:false})
   await page.getByRole('button',{name:'Обновить покупки',exact:true}).click()
   await expect(page.getByRole('checkbox',{name:'Куплено: Салфетки',exact:true})).toBeVisible()

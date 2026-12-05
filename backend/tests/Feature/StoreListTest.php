@@ -46,6 +46,15 @@ class StoreListTest extends TestCase
         $this->postJson($this->url,['name'=>'   '])->assertUnprocessable();
         $this->postJson($this->url,['name'=>['bad']])->assertUnprocessable();
     }
+    public function test_poll_reads_new_family_items_without_regenerating_due_purchases(): void
+    {
+        $this->recurring();
+        $this->postJson($this->url, ['name' => 'Молоко'])->assertCreated();
+        $this->actingAs($this->member)->getJson($this->url.'?sync=0')
+            ->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.name', 'Молоко');
+        $this->getJson($this->url)->assertOk()->assertJsonCount(2, 'data');
+    }
+
     public function test_due_items_arrive_once_in_family_timezone_without_opening_the_app(): void
     {
         $this->travelTo(Carbon::parse('2026-10-21 21:01:00','UTC'));
