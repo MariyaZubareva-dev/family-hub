@@ -226,6 +226,23 @@ class CreditLedgerTest extends TestCase
         $this->postJson($this->url('forecast'),$this->forecast())->assertOk()->assertJsonPath('data.payment_before',200)->assertJsonPath('data.final_payment_after',100);
         $this->assertEquals(600,$this->credit->fresh()->bank_schedule['opening_balance']);
     }
+    public function test_legacy_prepayment_on_the_regular_date_does_not_require_interest_policy(): void
+    {
+        $graph=['as_of'=>'2026-10-01','opening_balance'=>1000,'base_version'=>0,'rows'=>[
+            ['date'=>'2026-10-15','payment'=>510,'principal'=>500,'interest'=>10,'fees'=>0,'balance'=>500],
+            ['date'=>'2026-11-15','payment'=>507,'principal'=>500,'interest'=>7,'fees'=>0,'balance'=>0],
+        ]];
+        $this->putJson($this->url('bank-schedule'),$graph)->assertOk();
+        $this->postJson($this->url('prepayments'),[
+            'paid_on'=>'2026-10-15','amount'=>100,'recalculation_mode'=>'TERM',
+        ])->assertCreated();
+        $this->getJson('/api/v1/credits')->assertOk()
+            ->assertJsonPath('data.0.summary.projection_error',null)
+            ->assertJsonPath('data.0.summary.estimated_last_payment_date','2026-11-15')
+            ->assertJsonPath('data.0.summary.next_payment.amount',507)
+            ->assertJsonPath('data.0.summary.estimated_next_payment.payment',405.6);
+    }
+
     public function test_unknown_interest_rule_calculates_both_variants_without_writing_records(): void
     {
         $this->putJson($this->url('bank-schedule'),$this->graph())->assertOk();

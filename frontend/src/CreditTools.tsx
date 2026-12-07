@@ -35,6 +35,7 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
   const graphAction=bank?'Обновить график банка':'Загрузить график банка'
   const openBankFromForecast=()=>{setForecast(false);setGraph('forecast')}
   const closeBankEditor=()=>{setGraph(null);if(graph==='forecast')setForecast(true)}
+  const estimatedNext=summary?.estimated_next_payment
   const original=bank?.basis==='ORIGINAL'
   const end=summary?.estimated_last_payment_date||summary?.last_payment_date||bank?.rows.at(-1)?.date
   const history=[...(summary?.payment_history||credit.payments||[]).map((p:any)=>({...p,scheduled_on:p.display_scheduled_on||p.scheduled_on,kind:'monthly'})),...(credit.prepayments||[]).map((p:any)=>({...p,kind:'prepayment'}))].sort((a,b)=>b.paid_on.localeCompare(a.paid_on))
@@ -42,13 +43,14 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
   return <div className="f-stack credit-tools credit-dashboard">
     <section className="card credit-overview"><div className="credit-overview-heading"><span>{original?'Следующий платёж по исходному графику':'Следующий платёж'}</span><span className="credit-date-chip">{next?date(next.date):'Нет предстоящих'}</span></div><strong className="credit-hero-amount">{next?money(next.planned_amount??next.amount):'—'}</strong>
       {Number(next?.paid_amount)>0&&<div className="credit-remaining">Внесено {money(next.paid_amount)} · осталось {money(next.amount)}</div>}
-      <div className="credit-key-metrics"><div><small>{bank&&!original?`Долг на ${date(bank.as_of)}`:'Сумма кредита'}</small><b>{money(bank?.opening_balance??credit.principal)}</b></div><div><small>{summary?.estimated_last_payment_date?'Погашение · прогноз':'Погашение по графику'}</small><b>{date(end)}</b></div></div>
+      <div className="credit-key-metrics"><div><small>{bank&&!original?`Долг на ${date(bank.as_of)}`:'Сумма кредита'}</small><b>{money(bank?.opening_balance??credit.principal)}</b></div><div><small>{summary?.estimated_last_payment_date?'Погашение · прогноз':summary?.projection_error?'Исходная дата · прогноз недоступен':'Погашение по графику'}</small><b>{date(end)}</b></div></div>
+      {estimatedNext&&<div className="f-row credit-estimated-payment"><span>Ближайший платёж · прогноз</span><b>{money(estimatedNext.payment)} · {date(estimatedNext.date)}</b></div>}
       {admin&&next&&<button className="button primary credit-pay-next" onClick={markNext}>Отметить оплату</button>}
       <div className="credit-quick-actions">{admin&&<button className="button secondary" onClick={()=>setEditing({kind:'prepayment',paid_on:today(),amount:'',recalculation_mode:credit.recalculation_mode,interest_policy:[...(credit.prepayments||[])].reverse().find((p:any)=>p.interest_policy)?.interest_policy||'',comment:''})}>Досрочный платёж</button>}<button className="button secondary" aria-label="Расчёт досрочного погашения" onClick={()=>setForecast(true)}>Калькулятор</button>
         {admin&&(!bank?.complete||bankNeedsUpdate)&&<button type="button" className="button secondary credit-upload-graph" onClick={()=>setGraph('data')}>{graphAction}</button>}
       </div>
       {bank&&<div className="credit-bank-confirmation"><span aria-hidden="true">✓</span><span>{original?'Исходный график. Досрочки из истории учитываются в прогнозе.':`Платежи до ${date(bank.as_of)} уже учтены`}</span></div>}
-      {summary?.projection_error&&<details className="credit-calculation-note"><summary>Уточните данные для прогноза</summary><p>{summary.projection_error}</p></details>}
+      {summary?.projection_error&&<p className="credit-calculation-note" role="status">{summary.projection_error}</p>}
     </section>
     {error&&!deleting&&<p role="alert">{error}</p>}
     <section className="card credit-ledger"><div className="credit-view-tabs" role="tablist" aria-label="Кредит">{[['graph','График'],['history','История'],['data','Данные']].map(([key,label])=><button id={`credit-tab-${key}`} key={key} role="tab" aria-selected={tab===key} aria-controls={`credit-panel-${key}`} onClick={()=>setTab(key)}>{label}</button>)}</div>

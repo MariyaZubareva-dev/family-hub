@@ -54,6 +54,16 @@ test('bank payment is shown in full separately from remaining amount and the pro
   await page.getByRole('tab',{name:'Данные',exact:true}).click();await expect(page.locator('.f-row').filter({hasText:'Дата полного погашения'})).toContainText('04.03.2048')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
+test('credit card shows the projected payment alongside the bank schedule',async({page})=>{
+  const state=await setup(page)
+  state.credit.summary.estimated_last_payment_date='2027-01-22'
+  state.credit.summary.estimated_next_payment={date:state.today,payment:166.67}
+  await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click()
+  const overview=page.locator('.credit-overview')
+  await expect(overview.locator('.credit-hero-amount')).toHaveText('200 ₽')
+  await expect(overview.locator('.credit-estimated-payment')).toContainText('166,67 ₽')
+  await expect(overview.getByText('Погашение · прогноз')).toBeVisible()
+})
 test('bank snapshot history is paid and does not create a false remaining balance on the next payment',async({page})=>{
   const state=await setup(page)
   state.credit.bank_schedule={as_of:'2026-10-04',opening_balance:400,complete:true,version:1,rows:[{date:'2026-11-04',payment:200,principal:200,interest:0,fees:0,balance:200},{date:'2026-12-04',payment:200,principal:200,interest:0,fees:0,balance:0}]}

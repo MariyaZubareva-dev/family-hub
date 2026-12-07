@@ -111,7 +111,7 @@ class CreditSchedule
     private function applyEvent($event,Credit $credit,array $future,int $i,string $date,int &$balance,float &$accrued,float &$scale): array
     {
         $policy=$event->interest_policy;
-        abort_if($event->principal_amount===null&&!$policy&&array_sum(array_column($future,'interest'))>0,422,'Откройте «История» и измените досрочный платёж от '.CarbonImmutable::parse($date)->format('d.m.Y').': укажите, вычел ли банк проценты из внесённой суммы.');
+        abort_if($event->principal_amount===null&&!$policy&&round($accrued)>0,422,'Откройте «История» и измените досрочный платёж от '.CarbonImmutable::parse($date)->format('d.m.Y').': укажите, вычел ли банк проценты из внесённой суммы.');
         $amount=$this->cents($event->amount);$interest=$policy==='FROM_PREPAYMENT'?min($amount,(int)round($accrued)):0;
         if ($event->principal_amount !== null) {
             $interest = $amount - $this->cents($event->principal_amount);
