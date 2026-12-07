@@ -25,7 +25,7 @@ class CreditSchedule
     public function summary(Credit $credit,string $today): array
     {
         $graph=$credit->bank_schedule;$rows=$graph['rows']??[];$projection=null;$projectionError=null;
-        if($graph && ($graph['stale']??false)){
+        if($graph && (($graph['stale']??false) || (($graph['basis']??'BANK')==='ORIGINAL'&&$credit->prepayments->isNotEmpty()))){
             try{$projection=$this->projection($credit);}
             catch(\Symfony\Component\HttpKernel\Exception\HttpException $e){$projectionError=$e->getMessage();}
         }
@@ -75,7 +75,10 @@ class CreditSchedule
         abort_if(($graph['stale']??false)&&($graph['stale_reason']??'CONTRACT')==='CONTRACT',422,'Условия кредита изменились после загрузки графика. Откройте «Данные» и загрузите новый график банка.');
         // The bank opening balance already includes every payment up to as_of.
         // Journal edits before that date must not change or block this calculation basis.
-        $events=$credit->prepayments->filter(fn($p)=>$p->paid_on->toDateString()>$graph['as_of'])->sortBy(fn($p)=>$p->paid_on->toDateString().$p->id)->values();
+        $isOriginal = ($graph['basis'] ?? 'BANK') === 'ORIGINAL';
+        $events=$credit->prepayments->filter(fn($p)=>$isOriginal
+            ? $p->paid_on->toDateString()>=$graph['as_of']
+            : $p->paid_on->toDateString()>$graph['as_of'])->sortBy(fn($p)=>$p->paid_on->toDateString().$p->id)->values();
         if($defaultPolicy)$events=$events->map(function($p)use($defaultPolicy){$copy=clone $p;if(!$copy->interest_policy)$copy->interest_policy=$defaultPolicy;return $copy;});
         if($scenario){$event=new \App\Models\CreditPrepayment([...$scenario,'id'=>'zz_scenario']);$events=$events->push($event)->sortBy(fn($p)=>$p->paid_on->toDateString().$p->id)->values();}
         $future=[];$opening=$this->cents($graph['opening_balance']);$previous=$graph['as_of'];
@@ -108,12 +111,15 @@ class CreditSchedule
     private function applyEvent($event,Credit $credit,array $future,int $i,string $date,int &$balance,float &$accrued,float &$scale): array
     {
         $policy=$event->interest_policy;
-        abort_if(!$policy&&array_sum(array_column($future,'interest'))>0,422,'Откройте «История» и измените досрочный платёж от '.CarbonImmutable::parse($date)->format('d.m.Y').': укажите, вычел ли банк проценты из внесённой суммы.');
+        abort_if($event->principal_amount===null&&!$policy&&array_sum(array_column($future,'interest'))>0,422,'Откройте «История» и измените досрочный платёж от '.CarbonImmutable::parse($date)->format('d.m.Y').': укажите, вычел ли банк проценты из внесённой суммы.');
         $amount=$this->cents($event->amount);$interest=$policy==='FROM_PREPAYMENT'?min($amount,(int)round($accrued)):0;
+        if ($event->principal_amount !== null) {
+            $interest = $amount - $this->cents($event->principal_amount);
+        }
         $principal=$amount-$interest;
         abort_if($principal<=0,422,'Вся сумма уйдёт на проценты. Увеличьте сумму, чтобы уменьшить долг.');
         abort_if($principal>$balance,422,'Сумма больше оставшегося долга. Укажите меньшую сумму.');
-        $balance-=$principal;$accrued-=$interest;
+        $balance-=$principal;$accrued=max(0,$accrued-$interest);
         if(($event->recalculation_mode?:$credit->recalculation_mode)==='PAYMENT'&&$balance>0){
             $remaining=array_slice($future,$i);abort_unless($remaining,422,'После досрочного платежа нет будущих строк графика.');
             $prior=$this->simulate($remaining,$date,$balance+$principal,(int)round($accrued)+$interest,$scale,true);
@@ -162,7 +168,7 @@ class CreditSchedule
         $interval=CarbonImmutable::parse($after['last_payment_date'])->diff(CarbonImmutable::parse($before['last_payment_date']));
         $paymentBefore=$original[0]['payment']??0;$paymentAfter=$rows[0]['payment']??0;
         $lastBefore=$original?end($original)['payment']:0;$lastAfter=$rows?end($rows)['payment']:0;
-        return ['kind'=>'ESTIMATE','basis'=>'BANK_SCHEDULE','interest_policy'=>$data['interest_policy'],'recalculation_mode'=>$data['recalculation_mode'],
+        return ['kind'=>'ESTIMATE','basis'=>($graph['basis']??'BANK')==='ORIGINAL'?'ORIGINAL_SCHEDULE':'BANK_SCHEDULE','interest_policy'=>$data['interest_policy'],'recalculation_mode'=>$data['recalculation_mode'],
             'prepayment'=>$after['applied_prepayments']['zz_scenario'],'next_payment'=>$rows[0]??null,'last_payment_date'=>$after['last_payment_date'],
             'original_last_payment_date'=>$before['last_payment_date'],'payments_removed'=>count($original)-count($rows),'interest_saved'=>round($interestBefore-$interestAfter,2),'rows'=>$rows,
             'payment_before'=>$paymentBefore,'payment_after'=>$paymentAfter,'payment_reduction'=>round($paymentBefore-$paymentAfter,2),
@@ -170,7 +176,9 @@ class CreditSchedule
             'term_reduction_months'=>$interval->invert?0:$interval->y*12+$interval->m,'term_reduction_days'=>$interval->invert?0:$interval->d,
             'final_payment_before'=>$lastBefore,'final_payment_after'=>$lastAfter,'final_payment_reduction'=>round($lastBefore-$lastAfter,2),
             'bank_snapshot_date'=>$graph['as_of'],
-            'assumptions'=>['Берём долг и проценты из банковского графика на '.CarbonImmutable::parse($graph['as_of'])->format('d.m.Y').'. Прошлые оплаты уже учтены в этой сумме.','Обычные платежи вносятся вовремя. Если досрочный платёж в ту же дату, сначала проходит обычный.','Это предварительная оценка. Точные суммы и даты после досрочной оплаты подтвердит банк.']];
+            'assumptions'=>[($graph['basis']??'BANK')==='ORIGINAL'
+                ? 'Берём исходный график на дату выдачи и учитываем сохранённые досрочные платежи.'
+                : 'Берём долг и проценты из банковского графика на '.CarbonImmutable::parse($graph['as_of'])->format('d.m.Y').'. Прошлые оплаты уже учтены в этой сумме.','Обычные платежи вносятся вовремя. Если досрочный платёж в ту же дату, сначала проходит обычный.','Это предварительная оценка. Точные суммы и даты после досрочной оплаты подтвердит банк.']];
     }
     private function simulate(array $future,string $date,int $balance,int $carry,float $scale,bool $clip): array
     {

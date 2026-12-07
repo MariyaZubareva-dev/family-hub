@@ -73,6 +73,19 @@ test('new and edited prepayments save the bank interest policy',async({page})=>{
   await page.getByRole('tab',{name:'История',exact:true}).click();await page.getByRole('button',{name:'Изменить досрочный платёж от 01.03.2026'}).click();dialog=page.getByRole('dialog',{name:'Изменить досрочный платёж',exact:true})
   await dialog.getByLabel('Проценты при досрочном платеже').selectOption('NEXT_PAYMENT');await dialog.getByRole('button',{name:'Сохранить оплату'}).click();await expect(dialog).toHaveCount(0);expect(state.credit.prepayments[0].interest_policy).toBe('NEXT_PAYMENT')
 })
+test('prepayment accepts the bank’s exact principal without asking for the interest rule',async({page})=>{
+  const state=await setup(page)
+  await page.getByRole('button',{name:'Досрочный платёж',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'Досрочный платёж',exact:true})
+  await dialog.getByLabel('Сумма оплаты, ₽').fill('210')
+  await dialog.getByLabel('В основной долг, ₽').fill('200')
+  await dialog.getByLabel('Комментарий').fill('Материнский капитал')
+  await expect(dialog.getByLabel('Проценты при досрочном платеже')).toHaveCount(0)
+  await dialog.getByRole('button',{name:'Сохранить платёж',exact:true}).click()
+  await expect.poll(()=>state.requests.find(r=>r.path==='/credits/c1/prepayments')?.body).toMatchObject({
+    amount:210,principal_amount:200,interest_policy:'FROM_PREPAYMENT',comment:'Материнский капитал',
+  })
+})
 test('monthly contractual amount is editable and persists on reload',async({page})=>{
   const state=await setup(page)
   await page.getByRole('button',{name:'Изменить условия кредита'}).click()
@@ -103,11 +116,13 @@ test('calculator remains usable after recorded prepayments without uploading the
 for(const [width,height] of [[320,480],[320,852],[393,852]])for(const mode of ['TERM','PAYMENT'])test(`calculator shows before, after and an explicit ${mode} reduction at ${width}x${height}`,async({page})=>{
   const state=await setup(page);state.credit.bank_schedule={as_of:'2026-10-04',complete:true,stale:true,stale_reason:'PREPAYMENTS',rows:[]}
   await page.setViewportSize({width,height});await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click();await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click()
+  const backgroundScroll=await page.evaluate(()=>window.scrollY)
   const dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true});await expect(dialog.getByLabel('Как будут оплачены проценты')).toHaveValue('AUTO')
   await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByRole('combobox',{name:'Что уменьшить',exact:true}).selectOption(mode);await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
   const result=dialog.getByRole('region',{name:'Результат расчёта'});await expect(result.locator('.credit-impact strong')).toHaveText(mode==='TERM'?'1 месяц':'33,33 ₽');await expect(result.locator('.credit-impact strong')).toBeInViewport()
   await expect(result.locator('.credit-impact-compare')).toContainText(mode==='TERM'?'22.01.2027':'200 ₽');await expect(result.locator('.credit-impact-compare')).toContainText(mode==='TERM'?'22.12.2026':'166,67 ₽')
   expect(state.requests.find(r=>r.path==='/credits/c1/forecast')?.body.interest_policy).toBe('AUTO');await expect(dialog.getByRole('alert')).toHaveCount(0)
+  expect(await page.evaluate(()=>window.scrollY)).toBe(backgroundScroll)
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await page.screenshot({path:`test-results/forecast-${mode}-${width}-${height}.png`})
   await dialog.getByLabel('Досрочная сумма, ₽').fill('10');await expect(result).toHaveCount(0)

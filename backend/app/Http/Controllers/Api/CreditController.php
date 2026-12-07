@@ -160,7 +160,10 @@ class CreditController extends BaseApiController
             'recalculation_mode' => ['sometimes', 'in:TERM,PAYMENT'],
             'comment' => ['nullable', 'string', 'max:255'],
             'interest_policy' => ['nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
+            'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
         ]);
+
+        $this->validatePrincipalAmount($data['principal_amount'] ?? null, $data['amount']);
 
         $prepayment = CreditPrepayment::create([
             ...$data,
@@ -185,10 +188,19 @@ class CreditController extends BaseApiController
             'recalculation_mode' => ['sometimes', 'in:TERM,PAYMENT'],
             'comment' => ['sometimes', 'nullable', 'string', 'max:255'],
             'interest_policy' => ['sometimes', 'nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
+            'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
         ]);
+        $principal = array_key_exists('principal_amount', $data) ? $data['principal_amount'] : $prepayment->principal_amount;
+        $this->validatePrincipalAmount($principal, $data['amount'] ?? $prepayment->amount);
         $prepayment->update($data);
         app(\App\Services\Finance\CreditSchedule::class)->invalidate($credit,'PREPAYMENTS');
         return response()->json(['data' => $prepayment->fresh()]);
+    }
+
+    private function validatePrincipalAmount(mixed $principal, mixed $amount): void
+    {
+        abort_if($principal !== null && round((float) $principal, 2) > round((float) $amount, 2),
+            422, 'Сумма в основной долг не может превышать сумму оплаты.');
     }
 
     public function destroyPrepayment(Request $request, CreditPrepayment $prepayment): JsonResponse

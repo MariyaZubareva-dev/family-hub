@@ -166,6 +166,25 @@ class CreditLedgerTest extends TestCase
         $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.estimated_last_payment_date','2027-01-22');
         $this->assertEquals($graph['rows'],$this->credit->fresh()->bank_schedule['rows']);
     }
+    public function test_original_schedule_replays_existing_prepayment_with_exact_principal(): void
+    {
+        $graph = [...$this->graph(), 'basis' => 'ORIGINAL', 'as_of' => '2026-10-01'];
+        $payment = $this->postJson($this->url('prepayments'), [
+            'paid_on' => '2026-10-04', 'amount' => 210, 'principal_amount' => 200,
+            'recalculation_mode' => 'TERM', 'comment' => 'Материнский капитал',
+        ])->assertCreated()->assertJsonPath('data.principal_amount', '200.00')->json('data.id');
+        $this->patchJson('/api/v1/credit-prepayments/'.$payment, ['principal_amount' => 211])->assertUnprocessable();
+        $this->putJson($this->url('bank-schedule'), [...$graph, 'basis' => 'BANK'])->assertUnprocessable();
+        $this->putJson($this->url('bank-schedule'), $graph)->assertOk()->assertJsonPath('data.basis', 'ORIGINAL');
+
+        $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.estimated_last_payment_date', '2026-12-22');
+        $result = $this->postJson($this->url('forecast'), $this->forecast(['amount' => 200]))
+            ->assertOk()->assertJsonPath('data.basis', 'ORIGINAL_SCHEDULE')
+            ->assertJsonPath('data.original_last_payment_date', '2026-12-22')
+            ->assertJsonPath('data.last_payment_date', '2026-11-22')->json('data');
+        $this->assertEquals(200, $result['rows'][0]['principal']);
+    }
+
     public function test_history_edits_before_bank_snapshot_do_not_reapply_old_prepayments_or_block_calculator(): void
     {
         $graph=$this->graph();$graph['as_of']='2026-10-01';$this->putJson($this->url('bank-schedule'),$graph)->assertOk();

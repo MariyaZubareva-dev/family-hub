@@ -22,7 +22,7 @@ export function CreditFilePicker({label,accept,disabled,onFile}:{
   </div>
 }
 
-export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,incomingFile}:{creditId:string;disabled:boolean;onBusy:(value:boolean)=>void;onImported:(rows:Row[],opening:number,asOf?:string)=>void;incomingFile?:File|null}){
+export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,incomingFile,original}:{creditId:string;disabled:boolean;onBusy:(value:boolean)=>void;onImported:(rows:Row[],opening:number,asOf?:string)=>void;incomingFile?:File|null;original:boolean}){
   const consumed=useRef<File|null>(null)
   const [data,setData]=useState<Extracted|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('')
   const [mapping,setMapping]=useState({payment:-1,principal:-1,interest:-1,fees:-2,balance:-1})
@@ -52,7 +52,7 @@ export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,inc
     for(let i=0;i<rows.length;i++)if(rows[i].date<=today)boundary=i
     // A complete bank schedule may include origination and payments already made.
     const origin=rows[0].payment===0&&rows[0].principal===0&&rows[0].interest===0&&rows[0].fees===0
-    const start=Math.max(boundary+1,origin?1:0)
+    const start=original?Number(origin):Math.max(boundary+1,Number(origin))
     const future=rows.slice(start)
     if(!future.length){setError('В PDF нет будущих платежей. Загрузите актуальный график банка.');return}
     onImported(future,Math.round((future[0].principal+future[0].balance)*100)/100,start>0?rows[start-1].date:undefined);setData(null)

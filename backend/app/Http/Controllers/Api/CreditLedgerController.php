@@ -65,7 +65,7 @@ class CreditLedgerController extends BaseApiController
         $loan=$this->credit($request,$credit,true);$today=now($loan->family->timezone?:'Europe/Moscow')->toDateString();
         $data=$request->validate([
             'as_of'=>['required','date_format:Y-m-d','after_or_equal:'.$loan->start_date->format('Y-m-d'),'before_or_equal:'.$today],
-            'opening_balance'=>['required','numeric','gt:0'],'base_version'=>['required','integer','min:0'],
+            'opening_balance'=>['required','numeric','gt:0'],'basis'=>['sometimes','in:BANK,ORIGINAL'],'base_version'=>['required','integer','min:0'],
             'rows'=>['required','array','min:1','max:600'],'rows.*'=>['required','array:date,payment,principal,interest,fees,balance'],
             'rows.*.date'=>['required','date_format:Y-m-d'],'rows.*.payment'=>['required','numeric','gt:0'],
             'rows.*.principal'=>['required','numeric','min:0'],'rows.*.interest'=>['required','numeric','min:0'],
@@ -75,8 +75,15 @@ class CreditLedgerController extends BaseApiController
         $loan=DB::transaction(function()use($loan,$validated,$schedule){
             $locked=Credit::whereKey($loan->id)->lockForUpdate()->firstOrFail();
             abort_unless((int)$validated['base_version']===(int)($locked->bank_schedule['version']??0),409,'График уже изменился. Обновите кредит перед сохранением.');
-            $latest=$locked->prepayments()->max('paid_on');
-            abort_if($latest && $validated['as_of']<$latest,422,'Остаток и график должны учитывать последний досрочный платёж. Выберите дату остатка не раньше него.');
+            if (($validated['basis'] ?? 'BANK') === 'ORIGINAL') {
+                abort_unless($validated['as_of'] === $locked->start_date->toDateString()
+                    && abs($validated['opening_balance'] - (float) $locked->principal) < 0.005
+                    && $validated['rows'][0]['date'] === $locked->first_payment_date->toDateString(),
+                    422, 'Для исходного графика укажите дату выдачи, первоначальную сумму и все платежи с первого дня по графику.');
+            } else {
+                abort_if($locked->prepayments()->whereDate('paid_on', '>', $validated['as_of'])->exists(), 422,
+                    'Актуальный график должен учитывать последний досрочный платёж. Для графика на дату выдачи выберите «Исходный график».');
+            }
             $graph=$validated;unset($graph['base_version']);$graph['version']=(int)($locked->bank_schedule['version']??0)+1;
             $graph['prepayment_basis']=$schedule->prepaymentBasis($locked,$graph['as_of']);
             $graph['included_payment_ids']=$locked->payments()->whereDate('paid_on','<=',$graph['as_of'])->pluck('id')->all();
