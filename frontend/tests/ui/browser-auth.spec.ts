@@ -79,3 +79,50 @@ test('password recovery requests a code without disclosing account existence', a
   await expect(page.getByRole('heading', { name: 'Новый пароль' })).toBeVisible()
   await expect(page.getByLabel('Код из письма')).toBeVisible()
 })
+
+test('email invite survives registration, verification and login and opens shopping after acceptance', async ({ page }) => {
+  const token = 'example-invite'
+  const mutations: string[] = []
+  let hasFamily = false
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname.replace('/api/v1', '')
+    if (request.method() === 'POST' && path !== '/realtime/ticket' && mutations.at(-1) !== path) mutations.push(path)
+    switch (path) {
+      case '/auth/session':
+        return route.fulfill({ status: 401, json: { authenticated: false } })
+      case '/auth/register':
+        return route.fulfill({ status: 201, json: {} })
+      case '/auth/verify':
+        return route.fulfill({ json: {} })
+      case '/auth/login':
+        return route.fulfill({ json: { data: { csrf: 'test-csrf' } } })
+      case '/family/invitation-link/preview':
+      case '/family/invitation-link/accept':
+        expect(request.postDataJSON()).toEqual({ token })
+        expect(request.headers()['x-family-csrf']).toBe('test-csrf')
+        if (path.endsWith('/accept')) hasFamily = true
+        return route.fulfill({ json: { data: { family_name: 'Наша семья', inviter_name: 'Мария', expires_at: '2027-01-01' } } })
+      case '/me':
+        return route.fulfill({ json: { data: { family: hasFamily ? { id: 'f1', role: 'USER' } : null } } })
+      default:
+        return route.fulfill({ json: { data: [] } })
+    }
+  })
+
+  await page.goto('/#invite=' + token)
+  await page.getByLabel('Имя').fill('Новый участник')
+  await page.getByLabel('Email').fill('new@example.com')
+  await page.getByLabel('Пароль').fill('another-long-password')
+  await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
+  await page.getByLabel('Код из письма').fill('123456')
+  await page.getByRole('button', { name: 'Подтвердить', exact: true }).click()
+  await page.getByLabel('Пароль').fill('another-long-password')
+  await page.getByRole('button', { name: 'Войти', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Наша семья' })).toBeVisible()
+  expect(hasFamily).toBe(false)
+  await page.getByRole('button', { name: 'Принять приглашение' }).click()
+  await expect(page.getByRole('navigation').getByRole('button', { name: 'Покупки' })).toHaveAttribute('aria-current', 'page')
+  await expect(page).not.toHaveURL(/#invite=/)
+  expect(mutations).toEqual(['/auth/register', '/auth/verify', '/auth/login', '/family/invitation-link/preview', '/family/invitation-link/accept'])
+})

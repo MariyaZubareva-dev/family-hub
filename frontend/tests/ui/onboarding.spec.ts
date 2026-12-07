@@ -5,7 +5,7 @@ async function setup(page: Page, options: { invited?: boolean; existing?: boolea
   await page.route('**/api/v1/**', async route => {
     const path = new URL(route.request().url()).pathname, method = route.request().method()
     let data: any = []
-    if (method === 'POST') writes.push(path)
+    if (method === 'POST' && !path.endsWith('/realtime/ticket')) writes.push(path)
     if (path.endsWith('/me')) data = { family: member ? { id: 'f1', role: 'ADMIN', visibility: { calendar: true, shopping: true, finance: true } } : null }
     else if (path.endsWith('/family/invitations')) data = options.invited && !member ? [{ id: 'i1', status: 'PENDING', family: { name: 'Семья Петровых' }, inviter: { first_name: 'Анна' } }] : []
     else if (path.endsWith('/accept')) { member = true; data = {} }
@@ -51,7 +51,7 @@ test('first shopping item is saved before invitation prompt', async ({ page }) =
   await expect(page.getByText('Первая запись сохранена')).toBeVisible()
   expect(writes.filter(x => x.endsWith('/families'))).toHaveLength(1)
   await page.getByRole('button', { name: 'Пригласить близкого', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: /Telegram ID/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Email участника' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('navigation')).toBeVisible()
   await expect(page.locator('.welcome')).toHaveCount(0)

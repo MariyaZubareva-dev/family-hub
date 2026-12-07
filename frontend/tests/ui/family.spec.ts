@@ -78,10 +78,11 @@ for (const width of [320, 393, 768]) {
     await expect(page.getByRole('combobox', { name: 'Роль', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '＋ Пригласить', exact: true }).click()
     const invite = page.locator('.family-invite-form')
+    await invite.getByLabel('Способ приглашения').selectOption('telegram')
     await expect(invite.getByRole('textbox', { name: /Telegram ID/ })).toBeVisible()
     await expect(invite.getByRole('textbox', { name: 'Имя (необязательно)' })).toBeVisible()
     const formBounds = await invite.boundingBox()
-    expect(formBounds!.height).toBeLessThanOrEqual(155)
+    expect(formBounds!.height).toBeLessThanOrEqual(180)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await invite.getByRole('textbox', { name: /Telegram ID/ }).fill('@andrey')
     await invite.getByRole('textbox', { name: 'Имя (необязательно)' }).fill('Андрей')
@@ -133,6 +134,7 @@ for (const width of [320, 393]) {
     await page.goto('/?section=family')
     await page.getByRole('button', { name: '＋ Пригласить', exact: true }).click()
     const invite = page.locator('.family-invite-form')
+    await invite.getByLabel('Способ приглашения').selectOption('telegram')
     await invite.getByRole('textbox', { name: /Telegram ID/ }).fill('@new_member')
     await invite.getByRole('textbox', { name: 'Имя (необязательно)' }).fill('Новый участник')
     expect(await invite.locator('input').first().evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('0px')
@@ -166,4 +168,33 @@ test('family administrator saves timezone and it survives reload',async({page})=
   expect(requests[0]).toEqual({path:'/api/v1/family',body:{timezone:'Asia/Yekaterinburg'}})
   await page.reload()
   await expect(select).toHaveValue('Asia/Yekaterinburg')
+})
+
+test('administrator creates and copies an email invitation', async ({ page }) => {
+  const adminFamily = fixture()
+  const link = 'https://family.example.com/#invite=example'
+  let invitation: { id: string; email: string; link: string; status: string } | null = null
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.route('**/api/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/family/email-invitations')) {
+      expect(route.request().postDataJSON()).toEqual({ email: 'new@example.com' })
+      invitation = { id: 'invite-1', email: 'new@example.com', link, status: 'PENDING' }
+      return route.fulfill({ status: 201, json: { data: { ...invitation, email_sent: false } } })
+    }
+    const data = path.endsWith('/me') ? { family: { id: adminFamily.id, role: adminFamily.my_role } }
+      : path.endsWith('/family') ? adminFamily
+      : path.endsWith('/family/invitations') && invitation ? [invitation] : []
+    return route.fulfill({ json: { data } })
+  })
+
+  await page.goto('/?section=family')
+  await page.getByRole('button', { name: /Пригласить/ }).click()
+  await page.getByLabel('Email участника').fill('new@example.com')
+  await page.getByRole('button', { name: 'Создать приглашение' }).click()
+  await expect(page.getByRole('status')).toContainText('Ссылка готова')
+  await expect(page.getByLabel('Ссылка-приглашение')).toHaveValue(link)
+  await page.getByRole('button', { name: 'Копировать ссылку' }).click()
+  await expect(page.getByRole('status')).toContainText('Ссылка скопирована')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(link)
 })

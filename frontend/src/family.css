@@ -50,3 +50,8 @@
 .family-timezone>span{flex:0 0 auto}
 .family-page .family-timezone select:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 @supports(-webkit-touch-callout:none){.family-page .family-timezone select{font-size:16px}}
+
+.family-invitation-link {
+  width: 100%;
+  margin-bottom: 12px;
+}

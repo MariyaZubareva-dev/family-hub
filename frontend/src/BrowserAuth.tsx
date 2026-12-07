@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { authRequest, isTelegram, setBrowserCsrf } from './lib/browserAuth';
 import './browser-auth.css';
+import { getFamilyInviteToken } from './lib/familyInvite';
 
 type Mode = 'login' | 'register' | 'verify' | 'reset' | 'reset-confirm';
 export default function BrowserAuth({ children }: {children: ReactNode}) {
-  const [mode, setMode] = useState<Mode>('login');
+  const [invited] = useState(() => !!getFamilyInviteToken());
+  const [mode, setMode] = useState<Mode>(invited ? 'register' : 'login');
   const [ready, setReady] = useState(false);
   const [logged, setLogged] = useState(isTelegram());
   const [email, setEmail] = useState('');
@@ -59,7 +61,7 @@ export default function BrowserAuth({ children }: {children: ReactNode}) {
     <section className="browser-auth-card" aria-label="Вход в Family Hub">
       <img src="/icons/icon-192.png" alt="" width="76" height="76" />
       <h1>Family Hub</h1>
-      <p>Покупки, бюджет и планы семьи — в одном месте.</p>
+      <p>{invited ? 'Войдите или создайте аккаунт с email, на который отправили приглашение.' : 'Покупки, бюджет и планы семьи — в одном месте.'}</p>
       <h2>{mode==='login'?'Войти':mode==='register'?'Создать аккаунт':mode==='verify'?'Подтвердить email':mode==='reset'?'Восстановить пароль':'Новый пароль'}</h2>
       <form onSubmit={submit}>
         {mode==='register'&&<label>Имя<input required autoComplete="given-name" value={name} onChange={e=>setName(e.target.value)}/></label>}

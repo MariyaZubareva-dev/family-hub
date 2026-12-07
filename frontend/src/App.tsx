@@ -1,6 +1,8 @@
 import { useFamilyRealtime, useRealtimeRefresh } from './lib/realtime'
 import { familyHeaders, isTelegram, authRequest, setBrowserCsrf } from './lib/browserAuth'
 import { EmailLinkPanel } from './BrowserAuth'
+import FamilyLinkInvitation from './FamilyLinkInvitation'
+import { clearFamilyInviteToken, getFamilyInviteToken } from './lib/familyInvite'
 import { useEffect, useMemo, useState } from 'react'
 import './styles.v07.css'
 import './family.css'
@@ -106,6 +108,8 @@ const canOpenSection=(section:Section,v:SectionVisibility)=>section==='calendar'
 type FinanceTab = 'overview'|'categories'|'receipts'|'stocks'|'large'|'credits'|'budget'
 
 export default function App(){
+  const [inviteToken,setInviteToken]=useState(getFamilyInviteToken)
+  const dismissInvite=()=>{clearFamilyInviteToken();setInviteToken(null)}
   const [section,setSection]=useState<Section>(()=>{const target=new URLSearchParams(window.location.search).get('section');return ['home','calendar','lists','finance','family'].includes(target||'')?target as Section:'home'})
   const [fTab,setFTab]=useState<FinanceTab>('overview')
   const [selectedCat,setSelectedCat]=useState<string|null>(null)
@@ -141,6 +145,7 @@ export default function App(){
     return()=>window.removeEventListener('family-first-entry-saved',saved)
   },[onboardingActive])
   useEffect(()=>{
+    if(inviteToken)return
     let active=true
     const refreshAccess=()=>apiGet('/me').then(result=>{
       if(!active)return
@@ -157,7 +162,7 @@ export default function App(){
     window.addEventListener('family-access-changed',refreshAccess)
     document.addEventListener('visibilitychange',onVisible)
     return ()=>{active=false;window.removeEventListener('focus',onVisible);window.removeEventListener('family-access-changed',refreshAccess);document.removeEventListener('visibilitychange',onVisible)}
-  },[])
+  },[inviteToken])
 
   useRealtimeRefresh('family',()=>{window.dispatchEvent(new Event('family-access-changed'))})
 
@@ -178,6 +183,7 @@ export default function App(){
 
     <main className="page">
       {accessError&&<div className="family-alert" role="alert">{accessError}</div>}
+      {inviteToken ? <FamilyLinkInvitation token={inviteToken} onDismiss={dismissInvite} onAccepted={async()=>{await completeWelcome('shopping',false);dismissInvite()}}/> : <>
       {!access&&!accessError&&<div className="family-loading">Загружаем пространство…</div>}
       {access&&hasFamily===false&&<WelcomeScreen apiGet={apiGet} apiPost={apiPost} onComplete={completeWelcome}/>}
       {hasFamily&&showFirstSuccess&&<aside className="onboarding-success" role="status"><strong>Первая запись сохранена</strong><p>Пригласите близкого, чтобы пользоваться Family Hub вместе. Видимость общих разделов настраивается в «Семье».</p><div className="onboarding-success-actions"><button className="button primary" onClick={()=>{setShowFirstSuccess(false);setOpenFamilyInvite(true);setSection('family')}}>Пригласить близкого</button><button className="button secondary" onClick={()=>setShowFirstSuccess(false)}>Позже</button></div></aside>}
@@ -186,9 +192,10 @@ export default function App(){
       {access?.shopping&&section==='lists' && <ShoppingScreen isAdmin={familyRole==='ADMIN'} startInStore={firstAction==='shopping'} onStartConsumed={()=>setFirstAction(null)} />}
       {access?.finance&&section==='finance' && <FinanceScreen initialExpense={firstAction==='finance'} onInitialExpenseConsumed={()=>setFirstAction(null)} initialTab={financeTarget} initialReceiptFile={homeReceipt} onReceiptConsumed={()=>setHomeReceipt(null)} />}
       {hasFamily&&access&&section==='family' && <><EmailLinkPanel/><FamilyV07 initialInvite={openFamilyInvite} onInviteConsumed={()=>setOpenFamilyInvite(false)} /></>}
+      </>}
     </main>
 
-    {hasFamily&&<nav className="bottom-nav" aria-label="Основная навигация" style={{gridTemplateColumns:`repeat(${2+Number(!!access?.calendar)+Number(!!access?.shopping)+Number(!!access?.finance)},minmax(0,1fr))`}}>
+    {!inviteToken&&hasFamily&&<nav className="bottom-nav" aria-label="Основная навигация" style={{gridTemplateColumns:`repeat(${2+Number(!!access?.calendar)+Number(!!access?.shopping)+Number(!!access?.finance)},minmax(0,1fr))`}}>
       <Nav active={section==='home'} label="Главная" icon="home" onClick={()=>setSection('home')} />
       {access?.calendar&&<Nav active={section==='calendar'} label="Календарь" icon="calendar" onClick={()=>setSection('calendar')} />}
       {access?.shopping&&<Nav active={section==='lists'} label="Покупки" icon="shopping" onClick={()=>setSection('lists')} />}
@@ -215,7 +222,9 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
   const [showInvite,setShowInvite]=useState(initialInvite)
   useEffect(()=>{if(initialInvite)onInviteConsumed?.()},[])
   const [expandedMemberId,setExpandedMemberId]=useState<string|null>(null)
+  const [inviteMethod,setInviteMethod]=useState<'email'|'telegram'>('email')
   const [inviteTarget,setInviteTarget]=useState('')
+  const [visibleLinkId,setVisibleLinkId]=useState<string|null>(null)
   const [inviteName,setInviteName]=useState('')
   const [newFamilyName,setNewFamilyName]=useState('')
   const [familyName,setFamilyName]=useState('')
@@ -265,13 +274,28 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
     try{const result=await apiPatch('/family',{name});setFamily(result.data);setFamilyName(result.data?.name||name);setEditingName(false)}
     catch(e:any){setError(String(e.message||e).slice(0,180))}finally{setBusy('')}
   }
-  const invite=async()=>{
-    const raw=inviteTarget.trim().replace(/^@/,'')
-    if(!raw){setError('Укажите Telegram ID или логин участника.');return}
-    const body:any={first_name:inviteName.trim()||undefined}
-    if(/^\d+$/.test(raw))body.telegram_user_id=Number(raw);else body.username=raw
+  const invite=async (event: React.FormEvent)=>{
+    event.preventDefault()
+    const first_name=inviteName.trim()||undefined
+    const target=inviteTarget.trim()
+    const telegram=target.replace(/^@/,'')
+    if(!target){setError('Укажите адрес или логин участника.');return}
+    const body=inviteMethod==='email'
+      ? {email:target,first_name}
+      : {...(/^\d+$/.test(telegram)?{telegram_user_id:Number(telegram)}:{username:telegram}),first_name}
     setBusy('invite');setError('')
-    try{const result=await apiPost('/family/invitations',body);setInviteTarget('');setInviteName('');setShowInvite(false);await refresh();setNotice(result.data?.telegram_user_id?'Приглашение создано и поставлено в очередь бота. Оно также доступно участнику в разделе «Семья».':'Приглашение создано. Попросите участника открыть Family Hub через бота: приглашение появится в разделе «Семья».')}
+    try{
+      const result=await apiPost(inviteMethod==='email'?'/family/email-invitations':'/family/invitations',body)
+      setInviteTarget('');setInviteName('');setShowInvite(false)
+      if(result.data?.link){
+        setInvitations(current=>[result.data,...current.filter(item=>item.id!==result.data.id)])
+        setVisibleLinkId(result.data.id)
+      }
+      await refresh()
+      setNotice(inviteMethod==='email'
+        ? result.data.email_sent?'Приглашение отправлено на email.':'Ссылка готова. Скопируйте её и отправьте участнику.'
+        : result.data?.telegram_user_id?'Приглашение создано и поставлено в очередь бота. Оно также доступно участнику в разделе «Семья».':'Приглашение создано. Попросите участника открыть Family Hub через бота: приглашение появится в разделе «Семья».')
+    }
     catch(e:any){setError(String(e.message||e).slice(0,180))}finally{setBusy('')}
   }
   const changeRole=async(member:any,role:'ADMIN'|'USER')=>{
@@ -292,6 +316,11 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
     catch(e:any){setError(String(e.message||e).slice(0,180))}finally{setBusy('')}
   }
   const copyInvitation=async(invitation:any)=>{
+    if(invitation.link){
+      try{await navigator.clipboard.writeText(invitation.link);setNotice('Ссылка скопирована.')}
+      catch{setVisibleLinkId(invitation.id);setNotice('Выделите ссылку ниже и скопируйте её вручную.')}
+      return
+    }
     const identity=invitation.username?`@${String(invitation.username).replace(/^@/,'')}`:`Telegram ID ${invitation.telegram_user_id}`
     try{await navigator.clipboard.writeText(`Приглашение в семью «${family?.name}» для ${identity}. Откройте Family Hub и примите приглашение в разделе «Семья».`);setNotice('Текст приглашения скопирован. Отправьте его участнику в Telegram.')}
     catch{setError('Не удалось скопировать текст. Разрешите доступ к буферу обмена браузера.')}
@@ -334,7 +363,18 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
     </section>
     <section className="card family-members-card" aria-labelledby="family-members-title">
       <div className="card-head"><h3 id="family-members-title">Участники <span className="family-heading-count">{family.members?.length||0}</span></h3>{isAdmin&&<button className="family-text-button" onClick={()=>setShowInvite(v=>!v)}>{showInvite?'Закрыть':'＋ Пригласить'}</button>}</div>
-      {showInvite&&isAdmin&&<div className="family-invite-form"><div className="family-form-fields"><label><span>Telegram ID<br/>или логин</span><input value={inviteTarget} onChange={e=>setInviteTarget(e.target.value)} placeholder="@username / ID" autoComplete="off"/></label><label><span>Имя <span className="muted">(необязательно)</span></span><input value={inviteName} onChange={e=>setInviteName(e.target.value)} placeholder="Имя участника" maxLength={255}/></label></div><button className="button primary full" onClick={invite} disabled={busy==='invite'}>{busy==='invite'?'Создаём…':'Создать приглашение'}</button></div>}
+      {showInvite&&isAdmin&&<form className="family-invite-form" onSubmit={invite}>
+        <div className="family-form-fields">
+          <label><span>Способ приглашения</span><select value={inviteMethod} onChange={e=>{
+            setInviteMethod(e.target.value as 'email'|'telegram');setInviteTarget('')
+          }}><option value="email">По email и ссылке</option><option value="telegram">Через Telegram</option></select></label>
+          {inviteMethod==='email'
+            ? <label><span>Email участника</span><input type="email" required maxLength={254} value={inviteTarget} onChange={e=>setInviteTarget(e.target.value)} placeholder="name@example.com"/></label>
+            : <label><span>Telegram ID<br/>или логин</span><input required value={inviteTarget} onChange={e=>setInviteTarget(e.target.value)} placeholder="@username / ID" autoComplete="off"/></label>}
+          <label><span>Имя <span className="muted">(необязательно)</span></span><input value={inviteName} onChange={e=>setInviteName(e.target.value)} placeholder="Имя участника" maxLength={255}/></label>
+        </div>
+        <button type="submit" className="button primary full" disabled={busy==='invite'}>{busy==='invite'?'Создаём…':'Создать приглашение'}</button>
+      </form>}
       <div className="family-member-list">{family.members?.map((m:any)=><article className="family-member" key={m.id}>
         <div className="family-avatar">{m.user?.avatar_url?<img src={m.user.avatar_url} alt=""/>:initials(m)}</div>
         <div className="family-member-info"><div className="family-member-name-row"><strong title={m.user?.first_name||m.user?.username}>{m.user?.first_name||m.user?.username||'Участник'}{m.id===family.current_member_id&&<span className="family-you"> · вы</span>}</strong><span className={`family-role ${m.role==='ADMIN'?'admin':''}`} title={m.role==='ADMIN'?'Администратор':'Участник'}>{m.role==='ADMIN'?'Админ':'Участник'}</span></div><span title={m.user?.username?`@${m.user.username}`:''}>{m.user?.username?`@${String(m.user.username).replace(/^@/,'')}`:'Участник семьи'}</span></div>
@@ -350,7 +390,23 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
         return <div className="family-access-row" key={section.id}><span className="family-section-icon" aria-hidden="true"><FamilySymbol kind={section.id}/></span><div className="family-access-copy"><strong>{section.title}</strong><small>{isAdmin?`${visible} из ${family.members?.length||0} участников`:mine?'Доступен':'Скрыт администратором'}</small></div>{isAdmin&&<button className="family-icon-button" aria-label={`Настроить видимость: ${section.title}`} onClick={()=>setVisibilitySection(section.id)}><FamilySymbol kind="settings"/></button>}</div>
       })}</div>
     </section>
-    {isAdmin&&invitations.length>0&&<details className="card family-invitations-card" open><summary className="family-invitations-summary">Приглашения <span className="family-heading-count">{invitations.length}</span></summary>{invitations.map((inv:any)=><div className="family-invitation" key={inv.id}><div className="family-member-info"><strong>{inv.first_name||(inv.username?`@${String(inv.username).replace(/^@/,'')}`:`Telegram ID ${inv.telegram_user_id}`)}</strong><span>Ожидает ответа{inv.expires_at?` · до ${new Date(inv.expires_at).toLocaleDateString('ru-RU')}`:''}</span></div><div className="family-invitation-actions"><button className="tiny" onClick={()=>copyInvitation(inv)}>Копировать</button><button className="tiny danger" disabled={busy===inv.id} onClick={()=>setConfirmInvitation(inv)}>Отменить</button></div></div>)}</details>}
+    {isAdmin&&invitations.length>0&&<details className="card family-invitations-card" open>
+      <summary className="family-invitations-summary">Приглашения <span className="family-heading-count">{invitations.length}</span></summary>
+      {invitations.map(inv=><div key={inv.id}>
+        <div className="family-invitation">
+          <div className="family-member-info">
+            <strong>{inv.first_name||inv.email||(inv.username?`@${String(inv.username).replace(/^@/,'')}`:`Telegram ID ${inv.telegram_user_id}`)}</strong>
+            {inv.first_name&&inv.email&&<span>{inv.email}</span>}
+            <span>Ожидает ответа{inv.expires_at?` · до ${new Date(inv.expires_at).toLocaleDateString('ru-RU')}`:''}</span>
+          </div>
+          <div className="family-invitation-actions">
+            <button type="button" className="tiny" onClick={()=>copyInvitation(inv)}>{inv.link?'Копировать ссылку':'Копировать'}</button>
+            <button type="button" className="tiny danger" disabled={busy===inv.id} onClick={()=>setConfirmInvitation(inv)}>Отменить</button>
+          </div>
+        </div>
+        {inv.link&&visibleLinkId===inv.id&&<input className="family-invitation-link" aria-label="Ссылка-приглашение" readOnly value={inv.link} onFocus={e=>e.currentTarget.select()}/>}
+      </div>)}
+    </details>}
     {visibilitySection&&<dialog id="family-visibility-dialog" className="family-visibility-dialog" aria-labelledby="family-visibility-title" onCancel={()=>setVisibilitySection(null)} onClick={e=>{if(e.target===e.currentTarget)setVisibilitySection(null)}}>
       <div className="modal-head"><h2 id="family-visibility-title">{SHARED_SECTIONS.find(s=>s.id===visibilitySection)?.title}</h2><button className="family-icon-button" onClick={()=>setVisibilitySection(null)} aria-label="Закрыть настройки видимости">×</button></div>
       <p className="family-visibility-note">Кому виден раздел. Изменения сохраняются сразу.</p><div className="family-visibility-list">
@@ -360,7 +416,7 @@ function FamilyV07({initialInvite=false,onInviteConsumed}:{initialInvite?:boolea
       <button className="button primary full" onClick={()=>setVisibilitySection(null)}>Готово</button>
     </dialog>}
     {confirmMember&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>e.target===e.currentTarget&&setConfirmMember(null)}><section className="modal-sheet family-confirm" role="dialog" aria-modal="true" aria-labelledby="family-remove-title"><div className="modal-head"><h2 id="family-remove-title">Удалить участника?</h2><button onClick={()=>setConfirmMember(null)} aria-label="Закрыть">×</button></div><p><strong>{confirmMember.user?.first_name||confirmMember.user?.username||'Участник'}</strong> потеряет доступ к общему пространству. Данные семьи сохранятся.</p><div className="modal-actions"><button className="button secondary" onClick={()=>setConfirmMember(null)}>Оставить</button><button className="button primary family-danger-button" disabled={!!busy} onClick={removeMember}>{busy?'Удаляем…':'Удалить участника'}</button></div></section></div>}
-    {confirmInvitation&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>e.target===e.currentTarget&&setConfirmInvitation(null)}><section className="modal-sheet family-confirm" role="dialog" aria-modal="true" aria-labelledby="family-invite-cancel-title"><div className="modal-head"><h2 id="family-invite-cancel-title">Отменить приглашение?</h2><button onClick={()=>setConfirmInvitation(null)} aria-label="Закрыть">×</button></div><p>Приглашение для <strong>{confirmInvitation.first_name||confirmInvitation.username||`Telegram ID ${confirmInvitation.telegram_user_id}`}</strong> перестанет действовать.</p><div className="modal-actions"><button className="button secondary" onClick={()=>setConfirmInvitation(null)}>Оставить</button><button className="button primary family-danger-button" disabled={!!busy} onClick={()=>cancelInvitation(confirmInvitation)}>Отменить приглашение</button></div></section></div>}
+    {confirmInvitation&&<div className="modal-backdrop" role="presentation" onMouseDown={e=>e.target===e.currentTarget&&setConfirmInvitation(null)}><section className="modal-sheet family-confirm" role="dialog" aria-modal="true" aria-labelledby="family-invite-cancel-title"><div className="modal-head"><h2 id="family-invite-cancel-title">Отменить приглашение?</h2><button onClick={()=>setConfirmInvitation(null)} aria-label="Закрыть">×</button></div><p>Приглашение для <strong>{confirmInvitation.first_name||confirmInvitation.email||confirmInvitation.username||`Telegram ID ${confirmInvitation.telegram_user_id}`}</strong> перестанет действовать.</p><div className="modal-actions"><button className="button secondary" onClick={()=>setConfirmInvitation(null)}>Оставить</button><button className="button primary family-danger-button" disabled={!!busy} onClick={()=>cancelInvitation(confirmInvitation)}>Отменить приглашение</button></div></section></div>}
   </div>
 }
 function SectionTitle(p:{title:string; subtitle?:string; action?:any}){
