@@ -303,11 +303,11 @@ class CreditLedgerTest extends TestCase
         $this->actingAs($user)->postJson($this->url('bank-schedule/import-pdf'),['pdf_data'=>'bad'])->assertForbidden();
         $this->assertNull($this->credit->fresh()->bank_schedule);
     }
-    public function test_real_multipage_pdf_extracts_all_rows_without_saving_graph_or_document(): void
+    public function test_multipage_pdf_skips_text_only_appendix_without_ocr_and_does_not_save(): void
     {
         if(!is_executable('/usr/bin/pdftotext'))$this->markTestSkipped('Poppler is installed before the full test suite.');
         $pdf=trim(file_get_contents(__DIR__.'/../Fixtures/credit-schedule.pdf.b64'));
-        $this->postJson($this->url('bank-schedule/import-pdf'),['pdf_data'=>'data:application/pdf;base64,'.$pdf])->assertOk()->assertJsonPath('data.source','PDF_TEXT')->assertJsonPath('data.pages',2)->assertJsonPath('data.column_count',5)->assertJsonCount(3,'data.rows')->assertJsonPath('data.rows.2.date','2027-01-22')->assertJsonPath('data.rows.0.values.0',200);
+        $this->postJson($this->url('bank-schedule/import-pdf'),['pdf_data'=>'data:application/pdf;base64,'.$pdf])->assertOk()->assertJsonPath('data.source','PDF_TEXT')->assertJsonPath('data.pages',3)->assertJsonPath('data.column_count',5)->assertJsonCount(3,'data.rows')->assertJsonPath('data.rows.2.date','2027-01-22')->assertJsonPath('data.rows.0.values.0',200);
         $this->assertNull($this->credit->fresh()->bank_schedule);$this->assertDatabaseCount('credit_payments',0);
     }
     public function test_scanned_pdf_uses_local_ocr_and_does_not_save_a_credit_graph(): void

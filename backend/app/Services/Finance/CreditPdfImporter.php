@@ -9,7 +9,7 @@ class CreditPdfImporter
     {
         $process=new Process($args);$process->setTimeout($timeout);
         $read=0;
-        try{$process->run(function($type,$buffer)use(&$read,$process){$read+=strlen($buffer);if($read>2*1024*1024){$process->stop(0);abort(422,'В PDF слишком много текста. Загрузите только страницы графика.');}});}catch(\Symfony\Component\Process\Exception\ProcessTimedOutException){abort(422,'Распознавание заняло слишком много времени. Загрузите PDF меньшего размера.');}
+        try{$process->run(function($type,$buffer)use(&$read,$process){$read+=strlen($buffer);if($read>2*1024*1024){$process->stop(0);abort(422,'В PDF слишком много текста. Загрузите только страницы графика.');}});}catch(\Symfony\Component\Process\Exception\ProcessTimedOutException){abort(422,'Не удалось обработать все страницы вовремя. Загрузите только страницы с таблицей платежей.');}
         abort_unless($process->isSuccessful(),422,'Не удалось прочитать PDF. Проверьте, что файл открывается без пароля и не повреждён.');
         return $process->getOutput();
     }
@@ -26,12 +26,20 @@ class CreditPdfImporter
             preg_match('/^Pages:\s+(\d+)/mi',$info,$match);$pages=(int)($match[1]??0);
             abort_unless($pages>0 && $pages<=30,422,'Можно загрузить график до 30 страниц.');
             $text=$this->process(['pdftotext','-layout','-enc','UTF-8',$file,'-'],20);
-            $textPages=explode("\f",$text);$extracted=[];$ocrPages=0;
+            $textPages=explode("\f",$text);$extracted=[];$ocrPages=0;$imagePages=null;
             for($page=1;$page<=$pages;$page++){
                 $pageText=$textPages[$page-1]??'';
                 if(!$this->parseText($pageText)['rows']){
+                    // A text-only appendix cannot gain payment rows from scanning the same page.
+                    if(preg_match('/\p{L}/u',$pageText)){
+                        $imagePages ??= $this->pagesWithImages($file);
+                        if(!in_array($page,$imagePages,true)){
+                            $extracted[]=$pageText;
+                            continue;
+                        }
+                    }
                     abort_if(++$ocrPages>8,422,'Для распознавания сканов поддерживается до 8 страниц. Разделите документ или загрузите PDF с текстовым слоем.');
-                    abort_if(microtime(true)>$deadline-10,422,'Распознавание заняло слишком много времени. Загрузите PDF меньшего размера.');
+                    abort_if(microtime(true)>$deadline-10,422,'Не удалось обработать все страницы вовремя. Загрузите только страницы с таблицей платежей.');
                     $prefix=$dir.'/page';
                     $this->process(['pdftoppm','-f',(string)$page,'-l',(string)$page,'-scale-to','2000','-r','150','-singlefile','-png',$file,$prefix],min(15,max(1,$deadline-microtime(true))));
                     $pageText=$this->process(['tesseract',$prefix.'.png','stdout','-l','rus+eng','--psm','6','-c','preserve_interword_spaces=1'],min(15,max(1,$deadline-microtime(true))));
@@ -47,6 +55,13 @@ class CreditPdfImporter
             @rmdir($dir);
         }
     }
+    private function pagesWithImages(string $file): array
+    {
+        $images=$this->process(['pdfimages','-list',$file],10);
+        preg_match_all('/^\h*(\d+)\h+\d+\h+image\b/m',$images,$matches);
+        return array_map('intval',$matches[1]);
+    }
+
     public function parseText(string $text): array
     {
         $rows=[];$skipped=0;$duplicates=0;

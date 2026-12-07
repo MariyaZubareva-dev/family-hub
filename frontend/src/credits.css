@@ -51,7 +51,10 @@
 .credit-prepayment-record>small{grid-column:1/-1;font-size:11px;color:#718078}
 @supports(-webkit-touch-callout:none){.credits-screen .credit-prepayment-entry .f-field input,.credits-screen .credit-prepayment-entry .f-field select,.credits-screen .credit-prepayment-record select{font-size:16px}}
 .credit-pdf-import{min-width:0;padding:10px 0;border-bottom:1px solid #E5ECE8;font-size:12px}
-.credit-pdf-import>.f-field{gap:6px}
+.credit-file-picker{display:grid;min-width:0;gap:6px;padding:8px 0}
+.credit-file-picker .button{width:100%;min-height:44px}
+.credit-file-name{overflow-wrap:anywhere;color:#64736B;font-size:12px}
+.f-form-fields>.credit-file-picker{padding:10px;border-bottom:1px solid #E5ECE8}
 .credit-pdf-loading{display:flex;align-items:center;gap:8px;padding:12px 0;color:#0F766E;font-size:12px}
 .credit-pdf-spinner{width:20px;height:20px;flex:0 0 20px;border:2px solid #D2E5DD;border-top-color:#147F74;border-radius:50%;animation:credit-pdf-spin .8s linear infinite}
 .credit-pdf-review{padding-top:10px}.credit-pdf-review>.button{margin-top:10px}.credit-pdf-note{font-size:11px;line-height:1.45;color:#64736B;margin:6px 0}
@@ -89,6 +92,7 @@
 .credit-key-metrics>div{min-width:0}.credit-key-metrics small{display:block;font-size:10px;color:#718078;line-height:1.4;margin-bottom:4px}
 .credit-key-metrics b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}.credit-pay-next{width:100%;min-height:38px;font-size:12px}
 .credit-quick-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.credit-quick-actions .button{font-size:11px;padding:8px 6px;min-height:34px;background:#fff;border:1px solid #DCE6E0;box-shadow:none}
+.credit-quick-actions>.credit-upload-graph{grid-column:1/-1}
 .credit-bank-confirmation{display:flex;align-items:flex-start;gap:5px;font-size:10px;line-height:1.5;color:#557366;margin-top:12px}.credit-bank-confirmation>span:first-child{color:#147F74;font-size:12px}
 .credit-calculation-note{font-size:10px;color:#64776D;margin-top:8px}.credit-calculation-note p{line-height:1.5}
 .credits-screen .credit-ledger{padding:0 12px 12px}.credit-view-tabs{display:flex;gap:0;border-bottom:1px solid #E5ECE8;margin:0 -12px 12px;padding:0 8px}
