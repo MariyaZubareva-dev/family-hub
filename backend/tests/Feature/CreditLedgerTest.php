@@ -345,6 +345,25 @@ class CreditLedgerTest extends TestCase
         $this->assertEqualsWithDelta(700,array_sum(array_column($multiple['rows'],'principal')),0.02);
         $this->assertEquals(0,end($multiple['rows'])['balance']);
     }
+    public function test_bank_interest_only_transition_defers_principal_to_following_periods(): void
+    {
+        $graph=$this->graph();
+        $graph['as_of']='2026-10-01';
+        $graph['rows'][0]['interest']=12;
+        $graph['rows'][0]['payment']=212;
+        $this->credit->update(['type'=>'CREDIT']);
+        $this->putJson($this->url('bank-schedule'),$graph)->assertOk();
+        $options=['paid_on'=>'2026-10-22','amount'=>101,'recalculation_mode'=>'PAYMENT','interest_only_next'=>true];
+        $forecast=$this->postJson($this->url('forecast'),$options)->assertOk()->json('data');
+        $this->assertEquals(0,$forecast['rows'][0]['principal']);
+        $this->assertGreaterThan(0,$forecast['rows'][0]['interest']);
+        $this->assertGreaterThan(0,$forecast['rows'][1]['principal']);
+        $this->assertEquals(0,end($forecast['rows'])['balance']);
+        $this->postJson($this->url('prepayments'),[...$options,'automatic'=>true])->assertCreated();
+        $projection=app(\App\Services\Finance\CreditSchedule::class)->projection($this->credit->fresh());
+        $this->assertEquals($forecast['rows'],$projection['rows']);
+    }
+
     public function test_same_day_regular_payment_precedes_early_payment_and_payment_mode_preserves_term(): void
     {
         $graph=$this->graph();$graph['as_of']='2026-10-01';$graph['rows'][0]['date']='2026-10-10';$this->putJson($this->url('bank-schedule'),$graph)->assertOk();

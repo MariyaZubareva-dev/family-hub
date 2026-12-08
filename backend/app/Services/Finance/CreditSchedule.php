@@ -128,33 +128,51 @@ class CreditSchedule
         if($defaultPolicy)$events=$events->map(function($p)use($defaultPolicy){$copy=clone $p;if(!$copy->interest_policy)$copy->interest_policy=$defaultPolicy;return $copy;});
         if($scenario){$event=new \App\Models\CreditPrepayment([...$scenario,'id'=>'zz_scenario']);$events=$events->push($event)->sortBy(fn($p)=>$p->paid_on->toDateString().$p->id)->values();}
         $future=[];$opening=$this->cents($graph['opening_balance']);$previous=$graph['as_of'];
-        foreach($graph['rows'] as $row){$future[]=[...$row,'opening'=>$opening,'previous_date'=>$previous];$opening=$this->cents($row['balance']);$previous=$row['date'];}
-        $balance=$this->cents($graph['opening_balance']);$accrued=0.0;$scale=1.0;$cursor=$graph['as_of'];$result=[];$index=0;$lastDate=$graph['as_of'];$applied=[];
+        foreach ($graph['rows'] as $row) {
+            $from=CarbonImmutable::parse($previous);
+            $to=CarbonImmutable::parse($row['date']);
+            $days=$from->diffInDays($to);
+            abort_if($days<=0,422,'Даты в графике должны идти по возрастанию. Проверьте строки банка.');
+            $interest=$this->cents($row['interest']);
+            $dailyRate=$opening>0 ? $interest/$opening/$days : 0;
+            // Use the contract rate only when it reproduces this bank row to the cent.
+            $contractRate=(float)$credit->annual_rate/100/($to->isLeapYear()?366:365);
+            if ($from->year===$to->year && (int)round($opening*$contractRate*$days)===$interest) {
+                $dailyRate=$contractRate;
+            }
+            $future[]=[...$row,'previous_date'=>$previous,'days'=>$days,'daily_rate'=>$dailyRate];
+            $opening=$this->cents($row['balance']);
+            $previous=$row['date'];
+        }
+        $balance=$this->cents($graph['opening_balance']);$accrued=0.0;$scale=1.0;$cursor=$graph['as_of'];$result=[];$index=0;$lastDate=$graph['as_of'];$applied=[]; $interestOnlyNext=false;
         foreach($future as $i=>$row){
-            $days=(float)CarbonImmutable::parse($row['previous_date'])->diffInDays(CarbonImmutable::parse($row['date']));
-            $rate=$row['opening']>0?$this->cents($row['interest'])/$row['opening']/$days:0;
+            $rate=$row['daily_rate'];
             while(isset($events[$index])&&$events[$index]->paid_on->toDateString()<$row['date']){
                 $event=$events[$index++];$date=$event->paid_on->toDateString();
                 $accrued+=$balance*$rate*(float)CarbonImmutable::parse($cursor)->diffInDays(CarbonImmutable::parse($date));$cursor=$date;
-                $applied[$event->id]=$this->applyEvent($event,$credit,$future,$i,$date,$balance,$accrued,$scale);$lastDate=$date;
+                $applied[$event->id]=$this->applyEvent($event,$credit,$future,$i,$date,$balance,$accrued,$scale,$interestOnlyNext);$lastDate=$date;
             }
             if($balance<=0&&round($accrued)<=0)break;
             $accrued+=$balance*$rate*(float)CarbonImmutable::parse($cursor)->diffInDays(CarbonImmutable::parse($row['date']));$cursor=$row['date'];
             $interest=(int)round($accrued);$accrued=0.0;$fees=$this->cents($row['fees']);
             $payment=min((int)round(($this->cents($row['payment'])-$fees)*$scale)+$fees,$balance+$interest+$fees);
+            if ($interestOnlyNext) {
+                $payment=$interest+$fees;
+                $interestOnlyNext=false;
+            }
             abort_if($payment<$interest+$fees,422,'Платёж не покрывает проценты и услуги. Нужен обновлённый график банка.');
             $principal=$payment-$interest-$fees;$balance-=$principal;$lastDate=$row['date'];
             $result[]=['date'=>$row['date'],'payment'=>$payment/100,'principal'=>$principal/100,'interest'=>$interest/100,'fees'=>$fees/100,'balance'=>$balance/100];
             // On a bank payment date the scheduled payment is applied before the prepayment.
             while(isset($events[$index])&&$events[$index]->paid_on->toDateString()===$row['date']){
-                $event=$events[$index++];$applied[$event->id]=$this->applyEvent($event,$credit,$future,$i+1,$row['date'],$balance,$accrued,$scale);
+                $event=$events[$index++];$applied[$event->id]=$this->applyEvent($event,$credit,$future,$i+1,$row['date'],$balance,$accrued,$scale,$interestOnlyNext);
             }
         }
         abort_if($index<count($events),422,'Досрочный платёж указан после расчётного погашения. Сверьте даты с банком.');
         abort_if($balance>2||round($accrued)>2,422,'Не удалось завершить расчёт. Загрузите обновлённый график банка.');
         return ['rows'=>$result,'last_payment_date'=>$lastDate,'as_of'=>$graph['as_of'],'opening_balance'=>$graph['opening_balance'],'applied_prepayments'=>$applied];
     }
-    private function applyEvent($event,Credit $credit,array $future,int $i,string $date,int &$balance,float &$accrued,float &$scale): array
+    private function applyEvent($event,Credit $credit,array $future,int $i,string $date,int &$balance,float &$accrued,float &$scale,bool &$interestOnlyNext): array
     {
         $policy=$event->interest_policy??'FROM_PREPAYMENT';
         $amount=$this->cents($event->amount);$interest=$policy==='FROM_PREPAYMENT'?min($amount,(int)round($accrued)):0;
@@ -167,9 +185,27 @@ class CreditSchedule
         $balance-=$principal;$accrued=max(0,$accrued-$interest);
         if(($event->recalculation_mode?:$credit->recalculation_mode)==='PAYMENT'&&$balance>0){
             $remaining=array_slice($future,$i);abort_unless($remaining,422,'После досрочного платежа нет будущих строк графика.');
-            $prior=$this->simulate($remaining,$date,$balance+$principal,(int)round($accrued)+$interest,$scale,true);
-            $remaining=array_slice($remaining,0,count($prior['rows']));$low=0.0;$high=$scale;
-            for($j=0;$j<65;$j++){$mid=($low+$high)/2;$trial=$this->simulate($remaining,$date,$balance,(int)round($accrued),$mid,false);if($trial['remaining']>0)$low=$mid;else$high=$mid;}
+            $prior=$this->simulate($remaining,$date,$balance+$principal,(int)round($accrued)+$interest,$scale,true,$interestOnlyNext);
+            $remaining=array_slice($remaining,0,count($prior['rows']));
+            if ($event->interest_only_next && $date > $remaining[0]['previous_date'] && $date < $remaining[0]['date']) {
+                abort_if(count($remaining)<2,422,'Для переноса основного долга нужен ещё один платёж в графике.');
+                $interestOnlyNext=true;
+            }
+            $low=0.0;$high=$scale;
+            if ($interestOnlyNext) {
+                // The transition row settles accrued interest. Amortize principal from the following row.
+                $date=array_shift($remaining)['date'];
+                $carry=0;
+                $capacity=max(array_map(fn($r)=>$this->cents($r['payment'])-$this->cents($r['fees']),$remaining));
+                abort_if($capacity<=0,422,'В графике нет будущих платежей для погашения долга.');
+                while ($this->simulate($remaining,$date,$balance,0,$high,false)['remaining']>0) {
+                    $high*=2;
+                    abort_if($high>1000000,422,'Для такого пересчёта нужен уточнённый график банка.');
+                }
+            } else {
+                $carry=(int)round($accrued);
+            }
+            for($j=0;$j<65;$j++){$mid=($low+$high)/2;$trial=$this->simulate($remaining,$date,$balance,$carry,$mid,false);if($trial['remaining']>0)$low=$mid;else$high=$mid;}
             $scale=$high;
         }
         return ['paid_on'=>$date,'amount'=>$amount/100,'principal'=>$principal/100,'interest'=>$interest/100];
@@ -229,14 +265,16 @@ class CreditSchedule
                 default => 'Берём долг и проценты из банковского графика на '.CarbonImmutable::parse($graph['as_of'])->format('d.m.Y').'. Прошлые оплаты уже учтены в этой сумме.',
             },'Обычные платежи вносятся вовремя. Если досрочный платёж в ту же дату, сначала проходит обычный.','Это предварительная оценка. Точные суммы и даты после досрочной оплаты подтвердит банк.']];
     }
-    private function simulate(array $future,string $date,int $balance,int $carry,float $scale,bool $clip): array
+    private function simulate(array $future,string $date,int $balance,int $carry,float $scale,bool $clip,bool $interestOnlyFirst=false): array
     {
         $result=[];
         foreach($future as $i=>$row){
             if($balance<=0 && $carry<=0)break;
-            $fraction=$i===0?(float)CarbonImmutable::parse($date)->diffInDays(CarbonImmutable::parse($row['date']))/(float)CarbonImmutable::parse($row['previous_date'])->diffInDays(CarbonImmutable::parse($row['date'])):1.0;
-            $interest=$carry+($row['opening']>0?(int)round($balance*$this->cents($row['interest'])/$row['opening']*$fraction):0);$carry=0;
+            $days=$i===0 ? CarbonImmutable::parse($date)->diffInDays(CarbonImmutable::parse($row['date'])) : $row['days'];
+            $interest=$carry+(int)round($balance*$row['daily_rate']*$days);
+            $carry=0;
             $fees=$this->cents($row['fees']);$payment=(int)round(($this->cents($row['payment'])-$fees)*$scale)+$fees;
+            if ($interestOnlyFirst && $i===0) $payment=$interest+$fees;
             if($clip){abort_if($payment<$interest+$fees,422,'Платёж не покрывает проценты и услуги. Для такого графика нужен уточнённый расчёт банка.');$payment=min($payment,$balance+$interest+$fees);}
             $principal=$payment-$interest-$fees;$balance-=$principal;
             $result[]=['date'=>$row['date'],'payment'=>$payment/100,'principal'=>$principal/100,'interest'=>$interest/100,'fees'=>$fees/100,'balance'=>max(0,$balance)/100];

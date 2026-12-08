@@ -6,12 +6,14 @@ function forecastSample(mode:string,extra:any={}){return {kind:'ESTIMATE',recalc
 async function setup(page:Page){
   const today=new Date().toLocaleDateString('sv-SE')
   const credit:any={id:'c1',name:'Техника',type:'INSTALLMENT',principal:600,annual_rate:0,standard_payment:200,term_months:3,start_date:'2026-01-01',first_payment_date:'2026-02-01',recalculation_mode:'TERM',payments:[],prepayments:[{id:'early',paid_on:'2026-03-01',amount:100,recalculation_mode:'TERM'}],summary:{last_payment_date:'2026-04-01',last_paid_on:'2026-03-01',next_payment:{date:today,amount:200}}}
+  let deleted=false
   const requests:any[]=[]
   await page.route('**/api/v1/**',async route=>{
     const req=route.request(),path=new URL(req.url()).pathname.replace('/api/v1',''),method=req.method(),body=['GET','DELETE'].includes(method)?null:req.postDataJSON();requests.push({path,method,body})
     let data:any=[]
     if(path==='/me')data={id:'u1',family:{id:'f1',role:'ADMIN',visibility:{calendar:true,shopping:true,finance:true}}}
-    else if(path==='/credits')data=[credit]
+    else if(path==='/credits')data=deleted?[]:[credit]
+    else if(path==='/credits/c1'&&method==='DELETE')deleted=true
     else if(path==='/credits/c1'&&method==='PATCH'){Object.assign(credit,body);data=credit}
     else if(path==='/credits/c1/payments'){data={...body,id:'pay1'};credit.payments.push(data);credit.summary.last_paid_on=body.paid_on}
     else if(path==='/credits/c1/prepayments/preview')data={principal:90,interest:10}
@@ -231,4 +233,18 @@ test('PDF upload shows progress, maps bank columns, preserves existing data on a
   await expect(calculator.getByRole('button',{name:'Рассчитать',exact:true})).toBeVisible()
   expect(state.credit.bank_schedule.rows).toHaveLength(3);expect(state.credit.bank_schedule.rows[0]).toMatchObject({principal:200,interest:0,payment:200,balance:400})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+})
+
+test('deleting a credit requires confirmation for the selected credit',async({page})=>{
+  const state=await setup(page)
+  const open=page.getByRole('button',{name:'Удалить кредит',exact:true})
+  await open.click()
+  const dialog=page.getByRole('dialog',{name:'Удалить кредит?'})
+  await expect(dialog).toContainText('Техника')
+  await dialog.getByRole('button',{name:'Отмена'}).click()
+  expect(state.requests.filter(r=>r.method==='DELETE')).toHaveLength(0)
+  await open.click()
+  await dialog.getByRole('button',{name:'Удалить кредит'}).click()
+  await expect(page.getByText('Кредиты и рассрочки пока не добавлены.')).toBeVisible()
+  expect(state.requests.filter(r=>r.method==='DELETE').map(r=>r.path)).toEqual(['/credits/c1'])
 })

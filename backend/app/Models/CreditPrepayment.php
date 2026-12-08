@@ -18,6 +18,7 @@ class CreditPrepayment extends Model
 
     protected $casts = [
         'amount' => 'decimal:2',
+        'interest_only_next' => 'boolean',
         'principal_amount' => 'decimal:2',
         'paid_on' => 'date',
     ];

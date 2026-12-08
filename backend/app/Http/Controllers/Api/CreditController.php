@@ -172,6 +172,7 @@ class CreditController extends BaseApiController
             'interest_policy' => ['nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
             'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
             'automatic' => ['sometimes', 'boolean'],
+            'interest_only_next' => ['sometimes', 'boolean'],
         ]);
 
         $prepayment = DB::transaction(function () use ($credit, $data, $membership) {
@@ -202,6 +203,7 @@ class CreditController extends BaseApiController
             'interest_policy' => ['sometimes', 'nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
             'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
             'automatic' => ['sometimes', 'boolean'],
+            'interest_only_next' => ['sometimes', 'boolean'],
         ]);
         $updated = DB::transaction(function () use ($credit, $prepayment, $data) {
             $loan = Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
@@ -225,6 +227,7 @@ class CreditController extends BaseApiController
             'amount' => ['required','numeric','gt:0','decimal:0,2'],
             'recalculation_mode' => ['required','in:TERM,PAYMENT'],
             'editing' => ['nullable','ulid'],
+            'interest_only_next' => ['sometimes', 'boolean'],
         ]);
         $payment = isset($data['editing']) ? $credit->prepayments()->findOrFail($data['editing']) : null;
         if ($payment?->principal_amount !== null && $this->samePayment($payment, $data)) {
@@ -253,6 +256,7 @@ class CreditController extends BaseApiController
         $scenario = [
             'paid_on' => Carbon::parse($data['paid_on'] ?? $payment?->paid_on)->toDateString(),
             'amount' => $data['amount'] ?? $payment?->amount,
+            'interest_only_next' => $data['interest_only_next'] ?? $payment?->interest_only_next ?? false,
             'recalculation_mode' => $data['recalculation_mode'] ?? $payment?->recalculation_mode ?? $loan->recalculation_mode,
         ];
         unset($data['principal_amount'], $data['interest_policy']);

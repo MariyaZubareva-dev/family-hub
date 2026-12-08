@@ -76,6 +76,14 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
     {forecast&&<Forecast credit={credit} bankNeedsUpdate={bankNeedsUpdate} graphAction={graphAction} onOpenBank={admin?openBankFromForecast:undefined} onClose={()=>setForecast(false)}/>}
   </div>
 }
+function canHaveTransition(credit:any,mode:string,paidOn:string){
+  const graph=credit.bank_schedule
+  return credit.type==='CREDIT' && mode==='PAYMENT' && graph?.rows?.length && paidOn>graph.as_of &&
+    paidOn<graph.rows[graph.rows.length-1].date && !graph.rows.some((row:Row)=>row.date===paidOn)
+}
+function TransitionOption({checked,onChange}:{checked:boolean;onChange:(value:boolean)=>void}){
+  return <label className="credit-check"><input type="checkbox" checked={checked} onChange={event=>onChange(event.target.checked)}/>По графику банка в ближайшем платеже только проценты</label>
+}
 function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value:any;onClose:()=>void;onSaved:()=>Promise<void>;onDelete?:()=>void}){
   const early=value.kind==='prepayment'
   const amountHintId=useId()
@@ -84,11 +92,14 @@ function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value
   const [preview,setPreview]=useState<{principal?:number;interest?:number;included_in_bank?:boolean}|null>(null)
   const [previewError,setPreviewError]=useState('')
   const mode=form.recalculation_mode||credit.recalculation_mode
+  const transitionAvailable=canHaveTransition(credit,mode,form.paid_on)
+  const interestOnly=transitionAvailable && Boolean(form.interest_only_next)
 
   useEffect(()=>{
     setPreview(null);setPreviewError('')
     if(!early||!form.paid_on||Number(form.amount)<=0||form.paid_on>today())return
     const params=new URLSearchParams({paid_on:form.paid_on,amount:String(form.amount),recalculation_mode:mode})
+    if(interestOnly)params.set('interest_only_next','1')
     if(value.id)params.set('editing',value.id)
     let active=true
     const timer=window.setTimeout(async()=>{
@@ -98,7 +109,7 @@ function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value
       }catch(error){if(active)setPreviewError(errorText(error))}
     },250)
     return()=>{active=false;window.clearTimeout(timer)}
-  },[early,credit.id,value.id,form.paid_on,form.amount,mode])
+  },[early,credit.id,value.id,form.paid_on,form.amount,mode,interestOnly])
 
   const save=async(e:FormEvent)=>{
     e.preventDefault();setBusy(true);setError('')
@@ -106,7 +117,7 @@ function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value
       const path=value.id?`/${early?'credit-prepayments':'credit-payments'}/${value.id}`:`/credits/${credit.id}/${early?'prepayments':'payments'}`
       await request(path,value.id?'PATCH':'POST',{
         paid_on:form.paid_on,amount:Number(form.amount),
-        ...(early?{recalculation_mode:mode,automatic:true}:{scheduled_on:form.scheduled_on,comment:form.comment||null}),
+        ...(early?{recalculation_mode:mode,automatic:true,...(interestOnly||value.interest_only_next?{interest_only_next:interestOnly}:{})}:{scheduled_on:form.scheduled_on,comment:form.comment||null}),
       })
       await onSaved()
     }catch(error){setError(errorText(error))}finally{setBusy(false)}
@@ -130,6 +141,7 @@ function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value
           <option value="TERM">Срок кредита</option><option value="PAYMENT">Ежемесячный платёж</option>
         </select></Field>:<Field label="Комментарий"><input maxLength={255} value={form.comment||''} onChange={e=>setForm({...form,comment:e.target.value})}/></Field>}
       </div>
+      {early&&Boolean(transitionAvailable)&&<TransitionOption checked={interestOnly} onChange={checked=>setForm({...form,interest_only_next:checked})}/>}
       {preview?.included_in_bank&&<p role="status">Эта дата уже учтена в остатке по графику банка. Запись сохранится в истории.</p>}
       {preview?.principal!=null&&<p role="status">В основной долг {money(preview.principal)} · проценты {money(preview.interest)}</p>}
       {(error||previewError)&&<p role="alert">{error||previewError}</p>}
@@ -180,6 +192,8 @@ function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
 }){
   const resultRef=useRef<HTMLDivElement>(null)
   const [paidOn,setPaidOn]=useState(today()),[amount,setAmount]=useState(''),[mode,setMode]=useState('TERM'),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const [interestOnly,setInterestOnly]=useState(false)
+  const transitionAvailable=canHaveTransition(credit,mode,paidOn)
   const available=(credit.bank_schedule?.complete||(!credit.bank_schedule&&credit.type==='INSTALLMENT'))&&!bankNeedsUpdate
   useEffect(()=>{
     if(!result)return
@@ -191,7 +205,7 @@ function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
       dialog.scrollTop+=content.top-viewport.top-14
     }
   },[result])
-  const calculate=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');setResult(null);try{setResult((await request(`/credits/${credit.id}/forecast`,'POST',{paid_on:paidOn,amount:Number(amount),recalculation_mode:mode})).data)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+  const calculate=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');setResult(null);try{setResult((await request(`/credits/${credit.id}/forecast`,'POST',{paid_on:paidOn,amount:Number(amount),recalculation_mode:mode,...(transitionAvailable&&interestOnly?{interest_only_next:true}:{})})).data)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   return <Modal title="Расчёт досрочного погашения" onClose={onClose} busy={busy}>
     {!available&&<p role="status">{bankNeedsUpdate
       ? 'Условия кредита изменились. Для расчёта нужен актуальный график банка.'
@@ -204,6 +218,7 @@ function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
         <Field label="Что уменьшить"><select aria-label="Что уменьшить" value={mode} onChange={e=>setMode(e.target.value)}><option value="TERM">Срок кредита</option><option value="PAYMENT">Ежемесячный платёж</option></select></Field>
 
       </div>
+      {Boolean(transitionAvailable)&&<TransitionOption checked={interestOnly} onChange={setInterestOnly}/>}
       <Help label="Как работает расчёт" text="Введите сумму сверх обычного платежа. Калькулятор берёт долг и проценты из загруженного графика банка; прошлые оплаты уже учтены. Обычные платежи предполагаются внесёнными вовремя. В день ежемесячного платежа вся досрочная сумма уменьшает долг. Между платежами из неё сначала вычитаются начисленные проценты."/>
       {error&&<p role="alert">{error}</p>}<button className="button primary" disabled={busy}>{busy?'Рассчитываем…':'Рассчитать'}</button>
     </form>}

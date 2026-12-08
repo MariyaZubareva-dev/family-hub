@@ -334,8 +334,20 @@ function ReceiptRegularMatches({items,date,disabled}:{items:Item[];date:string;d
 function Credits({admin}:{admin:boolean}) {
   const [credits,setCredits]=useState<any[]>([]),[selected,setSelected]=useState(''),[adding,setAdding]=useState(false),[editCredit,setEditCredit]=useState(false)
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const [deleting,setDeleting]=useState<{id:string;name:string}|null>(null)
+  const [removing,setRemoving]=useState(false),[removeError,setRemoveError]=useState('')
+  const remove=async()=>{
+    if(!deleting||removing)return
+    setRemoving(true);setRemoveError('')
+    try{
+      await request('/credits/'+deleting.id,'DELETE')
+      setCredits(items=>items.filter(item=>item.id!==deleting.id))
+      setDeleting(null);setNotice('Кредит удалён.')
+      await refresh()
+    }catch(e){setRemoveError(errorText(e))}finally{setRemoving(false)}
+  }
   const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[])}catch(e){setError(errorText(e))}finally{setLoading(false)}}
-  useRealtimeRefresh('finance',refresh,loading||adding||editCredit)
+  useRealtimeRefresh('finance',refresh,loading||adding||editCredit||!!deleting)
   useEffect(()=>{void refresh()},[])
   const credit=credits.find(c=>c.id===selected)||credits[0]
   return <div className="f-stack credits-screen"><Message text={error} error/><Message text={notice}/><section className="card"><Head title="Кредиты">{admin?<><button className="button secondary" onClick={()=>setAdding(true)}>＋ Добавить</button>{credit&&<button className="credit-icon-button" aria-label="Изменить условия кредита" onClick={()=>setEditCredit(true)}><CreditActionIcon kind="edit"/></button>}</>:<Help text="Кредиты и досрочные платежи добавляет администратор семьи."/>}</Head>
@@ -344,6 +356,13 @@ function Credits({admin}:{admin:boolean}) {
   </section>
 
   {credit&&<CreditTools key={credit.id} credit={credit} admin={admin} onSaved={refresh}/>}
+  {admin&&credit&&<button className="button secondary" onClick={()=>{setRemoveError('');setDeleting({id:credit.id,name:credit.name||'Кредит'})}}>Удалить кредит</button>}
+  {deleting&&<Modal title="Удалить кредит?" busy={removing} onClose={()=>setDeleting(null)}>
+    <p>Кредит «{deleting.name}», его график и история всех платежей будут удалены. Отменить удаление в приложении невозможно.</p>
+    <Message error text={removeError}/>
+    <button className="button secondary" disabled={removing} onClick={()=>setDeleting(null)}>Отмена</button>
+    <button className="button primary" disabled={removing} onClick={()=>void remove()}>Удалить кредит</button>
+  </Modal>}
   {adding&&<AddCredit onClose={()=>setAdding(false)} onSaved={id=>{setAdding(false);setSelected(id);setNotice('Кредит сохранён.');void refresh()}}/>}
   {editCredit&&credit&&<AddCredit existing={credit} onClose={()=>setEditCredit(false)} onSaved={()=>{setEditCredit(false);setNotice('Условия кредита сохранены.');void refresh()}}/>}
   </div>
