@@ -8,7 +8,6 @@ const today=()=>new Date().toLocaleDateString('sv-SE')
 const money=(v:unknown)=>`${Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`
 const date=(v:string)=>v?new Date(v.slice(0,10)+'T12:00:00').toLocaleDateString('ru-RU'):'—'
 const errorText=(e:unknown)=>e instanceof Error?e.message:'Не удалось сохранить данные.'
-export function CreditInterestPolicy({value,onChange}:{value:string;onChange:(value:string)=>void}){return <div className="credit-policy-field"><Field label="Списание процентов"><select aria-label="Проценты при досрочном платеже" required value={value} onChange={e=>onChange(e.target.value)}><option value="" disabled>Выберите вариант</option><option value="NEXT_PAYMENT">В обычном платеже</option><option value="FROM_PREPAYMENT">Из этой суммы</option></select></Field><Help label="Как банк списал проценты" text="Посмотрите детали досрочной оплаты в приложении банка. Если внесли 10 000 ₽ и долг уменьшился на все 10 000 ₽, выберите «В обычном платеже». Если часть внесённой суммы ушла на проценты — «Из этой суммы»."/></div>}
 export function CreditActionIcon({kind}:{kind:'edit'|'delete'|'save'}){
   return <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={kind==='edit'?'m12.5 3.5 4 4 M3 17l4.5-1L17 6.5a2.8 2.8 0 0 0-4-4L3.5 12 3 17Z':kind==='delete'?'M3 5h14 M7 5V3h6v2 M5 5l1 12h8l1-12 M8 8v6 M12 8v6':'m4 10 4 4 8-8'}/></svg>
 }
@@ -39,6 +38,10 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
   const original=bank?.basis==='ORIGINAL'
   const end=summary?.estimated_last_payment_date||summary?.last_payment_date||bank?.rows.at(-1)?.date
   const history=[...(summary?.payment_history||credit.payments||[]).map((p:any)=>({...p,scheduled_on:p.display_scheduled_on||p.scheduled_on,kind:'monthly'})),...(credit.prepayments||[]).map((p:any)=>({...p,kind:'prepayment'}))].sort((a,b)=>b.paid_on.localeCompare(a.paid_on))
+  const splitFor=(payment:any)=>payment.principal_amount!=null
+    ? {principal:Number(payment.principal_amount),interest:Number(payment.amount)-Number(payment.principal_amount)}
+    : summary?.prepayment_breakdown?.[payment.id]
+  const isIncluded=(payment:any)=>bank&&!original&&payment.kind==='prepayment'&&payment.paid_on<=bank.as_of
   const markNext=()=>{if(!next)return;if(rowsFor(credit).some(r=>r.date===next.date))setRequested({date:next.date,id:Date.now()});else setEditing({paid_on:today(),scheduled_on:next.date,amount:next.amount,period_locked:true})}
   return <div className="f-stack credit-tools credit-dashboard">
     <section className="card credit-overview"><div className="credit-overview-heading"><span>{original?'Следующий платёж по исходному графику':'Следующий платёж'}</span><span className="credit-date-chip">{next?date(next.date):'Нет предстоящих'}</span></div><strong className="credit-hero-amount">{next?money(next.planned_amount??next.amount):'—'}</strong>
@@ -58,7 +61,7 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
       <div hidden={tab!=='history'} role="tabpanel" id="credit-panel-history" aria-labelledby="credit-tab-history">
         <div className="credit-list-heading"><h3>История оплат</h3>{admin&&<button className="credit-text-action" aria-label="＋ Ежемесячный платёж" onClick={()=>setEditing({paid_on:today(),scheduled_on:'',amount:'',comment:''})}>Добавить запись</button>}</div>
         {bank&&!original&&<div className="credit-history-opening"><b>До {date(bank.as_of)}</b><span>Банк уже учёл платежи до этой даты. Повторно отмечать их не нужно.</span></div>}
-        {history.map((p:any)=><div className="credit-history-row" key={p.id}><span className="credit-history-icon" aria-hidden="true">✓</span><div className="credit-history-description"><strong>{p.kind==='prepayment'?'Досрочный платёж':'Оплата'}</strong><small>{date(p.paid_on)}{p.kind==='prepayment'?` · ${(p.recalculation_mode||credit.recalculation_mode)==='TERM'?'Уменьшение срока':'Уменьшение платежа'}`:p.included_in_bank_snapshot?' · Учтено банком':` · за ${date(p.scheduled_on)}`}</small>{p.principal_amount!=null&&<small>В основной долг {money(p.principal_amount)} · проценты {money(Number(p.amount)-Number(p.principal_amount))}</small>}{p.comment&&<small>{p.comment}</small>}</div><b>{money(p.amount)}</b>{admin&&<button className="credit-icon-button" aria-label={`Изменить ${p.kind==='prepayment'?'досрочный платёж':'оплату'} от ${date(p.paid_on)}`} onClick={()=>setEditing(p)}><CreditActionIcon kind="edit"/></button>}</div>)}
+        {history.map((p:any)=><div className="credit-history-row" key={p.id}><span className="credit-history-icon" aria-hidden="true">✓</span><div className="credit-history-description"><strong>{p.kind==='prepayment'?'Досрочный платёж':'Оплата'}</strong><small>{date(p.paid_on)}{p.kind==='prepayment'?` · ${(p.recalculation_mode||credit.recalculation_mode)==='TERM'?'Уменьшение срока':'Уменьшение платежа'}`:p.included_in_bank_snapshot?' · Учтено банком':` · за ${date(p.scheduled_on)}`}</small>{splitFor(p)&&<small>В основной долг {money(splitFor(p).principal)} · проценты {money(splitFor(p).interest)}</small>}{!splitFor(p)&&isIncluded(p)&&<small>Учтено в графике банка</small>}{p.comment&&<small>{p.comment}</small>}</div><b>{money(p.amount)}</b>{admin&&<button className="credit-icon-button" aria-label={`Изменить ${p.kind==='prepayment'?'досрочный платёж':'оплату'} от ${date(p.paid_on)}`} onClick={()=>setEditing(p)}><CreditActionIcon kind="edit"/></button>}</div>)}
         {!history.length&&!bank&&<p className="f-empty">Здесь появятся сохранённые оплаты.</p>}
       </div>
       <div hidden={tab!=='data'} role="tabpanel" id="credit-panel-data" aria-labelledby="credit-tab-data"><div className="credit-list-heading"><h3>Данные кредита</h3></div><div className="f-row"><span>Платёж по договору</span><b>{money(credit.standard_payment)}</b></div><div className="f-row"><span>Первый платёж</span><b>{date(credit.first_payment_date)}</b></div><div className="f-row"><span>Дата полного погашения</span><b>{date(bank?.rows.at(-1)?.date||end)}</b></div>
@@ -74,10 +77,60 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
   </div>
 }
 function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value:any;onClose:()=>void;onSaved:()=>Promise<void>;onDelete?:()=>void}){
-  const [form,setForm]=useState({...value,principal_amount:value.principal_amount??'',paid_on:value.paid_on?.slice(0,10),scheduled_on:value.scheduled_on?.slice(0,10)}),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const early=value.kind==='prepayment'
-  const save=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{await request(value.id?`/${early?'credit-prepayments':'credit-payments'}/${value.id}`:`/credits/${credit.id}/${early?'prepayments':'payments'}`,value.id?'PATCH':'POST',{paid_on:form.paid_on,...(!early?{scheduled_on:form.scheduled_on}:{interest_policy:form.principal_amount!==''?(Number(form.principal_amount)<Number(form.amount)?'FROM_PREPAYMENT':'NEXT_PAYMENT'):form.interest_policy,principal_amount:form.principal_amount===''?null:Number(form.principal_amount),recalculation_mode:form.recalculation_mode||credit.recalculation_mode}),amount:Number(form.amount),comment:form.comment||null});await onSaved()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
-  return <Modal title={early?(value.id?'Изменить досрочный платёж':'Досрочный платёж'):value.id?'Изменить оплату':'Ежемесячный платёж'} onClose={onClose} busy={busy}><form className="f-form" onSubmit={save}><div className="f-form-fields"><Field label="Дата оплаты"><input required type="date" min={credit.start_date?.slice(0,10)} max={today()} value={form.paid_on} onChange={e=>setForm({...form,paid_on:e.target.value})}/></Field>{!early&&<Field label="Дата по графику"><input required type="date" min={credit.start_date?.slice(0,10)} value={form.scheduled_on} readOnly={!!value.period_locked} onChange={e=>{const row=credit.bank_schedule?.rows.find((r:Row)=>r.date===e.target.value);setForm({...form,scheduled_on:e.target.value,...(!value.id&&row?{amount:Math.max(0,Math.round((row.payment-(credit.payments||[]).filter((p:any)=>p.scheduled_on?.slice(0,10)===row.date).reduce((sum:number,p:any)=>sum+Number(p.amount),0))*100)/100)||''}:{})})}}/></Field>}{!early&&<Help text="Дата по графику — платёжный период, за который внесена оплата. Например, оплату за октябрь нужно отнести к октябрьской дате графика, даже если запись добавляете позже."/>}{early&&<><Field label="Назначение"><select value={form.recalculation_mode||credit.recalculation_mode} onChange={e=>setForm({...form,recalculation_mode:e.target.value})}><option value="TERM">Уменьшить срок</option><option value="PAYMENT">Уменьшить платёж</option></select></Field><Field label="В основной долг, ₽"><input type="number" min="0.01" step="0.01" max={form.amount||undefined} placeholder="Если известно из банка" value={form.principal_amount} onChange={e=>setForm({...form,principal_amount:e.target.value})}/></Field>{form.principal_amount===''&&<CreditInterestPolicy value={form.interest_policy||''} onChange={v=>setForm({...form,interest_policy:v})}/>}</>}<Field label="Сумма оплаты, ₽"><input required type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></Field><Field label="Комментарий"><input maxLength={255} value={form.comment||''} onChange={e=>setForm({...form,comment:e.target.value})}/></Field></div>{error&&<p role="alert">{error}</p>}<button className="button primary" disabled={busy}>{early&&!value.id?'Сохранить платёж':'Сохранить оплату'}</button>{value.id&&onDelete&&<button type="button" className="button secondary" disabled={busy} onClick={onDelete}>Удалить оплату</button>}</form></Modal>
+  const [form,setForm]=useState({...value,paid_on:value.paid_on?.slice(0,10),scheduled_on:value.scheduled_on?.slice(0,10)})
+  const [busy,setBusy]=useState(false),[error,setError]=useState('')
+  const [preview,setPreview]=useState<{principal?:number;interest?:number;included_in_bank?:boolean}|null>(null)
+  const [previewError,setPreviewError]=useState('')
+  const mode=form.recalculation_mode||credit.recalculation_mode
+
+  useEffect(()=>{
+    setPreview(null);setPreviewError('')
+    if(!early||!form.paid_on||Number(form.amount)<=0||form.paid_on>today())return
+    const params=new URLSearchParams({paid_on:form.paid_on,amount:String(form.amount),recalculation_mode:mode})
+    if(value.id)params.set('editing',value.id)
+    let active=true
+    const timer=window.setTimeout(async()=>{
+      try{
+        const result=await request(`/credits/${credit.id}/prepayments/preview?${params}`)
+        if(active)setPreview(result.data)
+      }catch(error){if(active)setPreviewError(errorText(error))}
+    },250)
+    return()=>{active=false;window.clearTimeout(timer)}
+  },[early,credit.id,value.id,form.paid_on,form.amount,mode])
+
+  const save=async(e:FormEvent)=>{
+    e.preventDefault();setBusy(true);setError('')
+    try{
+      const path=value.id?`/${early?'credit-prepayments':'credit-payments'}/${value.id}`:`/credits/${credit.id}/${early?'prepayments':'payments'}`
+      await request(path,value.id?'PATCH':'POST',{
+        paid_on:form.paid_on,amount:Number(form.amount),
+        ...(early?{recalculation_mode:mode,automatic:true}:{scheduled_on:form.scheduled_on,comment:form.comment||null}),
+      })
+      await onSaved()
+    }catch(error){setError(errorText(error))}finally{setBusy(false)}
+  }
+
+  return <Modal title={early?(value.id?'Изменить досрочный платёж':'Досрочный платёж'):value.id?'Изменить оплату':'Ежемесячный платёж'} onClose={onClose} busy={busy}>
+    <form className="f-form" onSubmit={save}>
+      <div className="f-form-fields">
+        <Field label="Дата оплаты"><input required type="date" min={credit.start_date?.slice(0,10)} max={today()} value={form.paid_on} onChange={e=>setForm({...form,paid_on:e.target.value})}/></Field>
+        {!early&&<Field label="Дата по графику"><input required type="date" min={credit.start_date?.slice(0,10)} value={form.scheduled_on} readOnly={!!value.period_locked} onChange={e=>{
+          const row=credit.bank_schedule?.rows.find((r:Row)=>r.date===e.target.value)
+          setForm({...form,scheduled_on:e.target.value,...(!value.id&&row?{amount:Math.max(0,Math.round((row.payment-(credit.payments||[]).filter((p:any)=>p.scheduled_on?.slice(0,10)===row.date).reduce((sum:number,p:any)=>sum+Number(p.amount),0))*100)/100)||''}:{})})
+        }}/></Field>}
+        <Field label="Сумма оплаты, ₽"><input required type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></Field>
+        {early?<Field label="Что уменьшить"><select value={mode} onChange={e=>setForm({...form,recalculation_mode:e.target.value})}>
+          <option value="TERM">Срок кредита</option><option value="PAYMENT">Ежемесячный платёж</option>
+        </select></Field>:<Field label="Комментарий"><input maxLength={255} value={form.comment||''} onChange={e=>setForm({...form,comment:e.target.value})}/></Field>}
+      </div>
+      {preview?.included_in_bank&&<p role="status">Эта дата уже учтена в остатке по графику банка. Запись сохранится в истории.</p>}
+      {preview?.principal!=null&&<p role="status">В основной долг {money(preview.principal)} · проценты {money(preview.interest)}</p>}
+      {(error||previewError)&&<p role="alert">{error||previewError}</p>}
+      <button className="button primary" disabled={busy}>{early&&!value.id?'Сохранить платёж':'Сохранить оплату'}</button>
+      {value.id&&onDelete&&<button type="button" className="button secondary" disabled={busy} onClick={onDelete}>Удалить оплату</button>}
+    </form>
+  </Modal>
 }
 function BankEditor({credit,onClose,onSaved}:{credit:any;onClose:()=>void;onSaved:()=>Promise<void>}){
   const graph=credit.bank_schedule
@@ -110,17 +163,18 @@ function ForecastOutcome({result,label}:{result:any;label?:string}){
     {term&&sameDate&&Number(result.final_payment_reduction)>0&&<div className="credit-last-payment"><b>Последний платёж меньше на {money(result.final_payment_reduction)}</b><span>{money(result.final_payment_before)} → {money(result.final_payment_after)}</span></div>}
     {term&&result.remaining_payments_before!=null&&<div className="f-row"><span>Осталось платежей</span><b>{result.remaining_payments_before} → {result.remaining_payments_after}</b></div>}
     {!term&&<div className="f-row"><span>Погашение кредита</span><b>{date(result.last_payment_date)}</b></div>}
+    {result.prepayment&&<p>В основной долг {money(result.prepayment.principal)} · проценты {money(result.prepayment.interest)}</p>}
     <div className="credit-savings"><span>Сэкономите на процентах</span><b>{money(result.interest_saved)}</b></div>
     <details><summary>График после досрочной оплаты</summary><GraphTable rows={result.rows||[]}/></details>
-    <details><summary>Что учтено в расчёте</summary>{result.assumptions?.map((a:string)=><p key={a}>{a}</p>)}<p>В основной долг из досрочной суммы пойдёт {money(result.prepayment?.principal)}.</p></details>
+    <details><summary>Что учтено в расчёте</summary>{result.assumptions?.map((a:string)=><p key={a}>{a}</p>)}<p>Основной долг {money(result.prepayment?.principal)} · проценты {money(result.prepayment?.interest)}</p></details>
   </section>
 }
 function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
   credit:any;bankNeedsUpdate:boolean;graphAction:string;onOpenBank?:()=>void;onClose:()=>void
 }){
   const resultRef=useRef<HTMLDivElement>(null)
-  const [paidOn,setPaidOn]=useState(today()),[amount,setAmount]=useState(''),[mode,setMode]=useState('TERM'),[policy,setPolicy]=useState('AUTO'),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
-  const available=credit.bank_schedule?.complete&&!bankNeedsUpdate
+  const [paidOn,setPaidOn]=useState(today()),[amount,setAmount]=useState(''),[mode,setMode]=useState('TERM'),[result,setResult]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false)
+  const available=(credit.bank_schedule?.complete||(!credit.bank_schedule&&credit.type==='INSTALLMENT'))&&!bankNeedsUpdate
   useEffect(()=>{
     if(!result)return
     const impact=resultRef.current?.querySelector('.credit-impact')
@@ -131,8 +185,7 @@ function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
       dialog.scrollTop+=content.top-viewport.top-14
     }
   },[result])
-  const calculate=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');setResult(null);try{setResult((await request(`/credits/${credit.id}/forecast`,'POST',{paid_on:paidOn,amount:Number(amount),recalculation_mode:mode,interest_policy:policy})).data)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
-  const policyName=(p:string)=>p==='FROM_PREPAYMENT'?'Проценты — из досрочной суммы':'Проценты — в обычном платеже'
+  const calculate=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');setResult(null);try{setResult((await request(`/credits/${credit.id}/forecast`,'POST',{paid_on:paidOn,amount:Number(amount),recalculation_mode:mode})).data)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   return <Modal title="Расчёт досрочного погашения" onClose={onClose} busy={busy}>
     {!available&&<p role="status">{bankNeedsUpdate
       ? 'Условия кредита изменились. Для расчёта нужен актуальный график банка.'
@@ -143,13 +196,13 @@ function Forecast({credit,bankNeedsUpdate,graphAction,onOpenBank,onClose}:{
     {available&&<form className="f-form" onSubmit={calculate} onChange={()=>setResult(null)}>
       <div className="f-form-fields"><div className="f-form-pair"><Field label="Дата досрочной оплаты"><input required type="date" min={today()} value={paidOn} onChange={e=>setPaidOn(e.target.value)}/></Field><Field label="Дополнительная сумма, ₽"><input aria-label="Досрочная сумма, ₽" required type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(e.target.value)}/></Field></div>
         <Field label="Что уменьшить"><select aria-label="Что уменьшить" value={mode} onChange={e=>setMode(e.target.value)}><option value="TERM">Срок кредита</option><option value="PAYMENT">Ежемесячный платёж</option></select></Field>
-        <div className="credit-policy-field"><Field label="Списание процентов"><select aria-label="Как будут оплачены проценты" value={policy} onChange={e=>setPolicy(e.target.value)}><option value="AUTO">Не знаю</option><option value="NEXT_PAYMENT">В обычном платеже</option><option value="FROM_PREPAYMENT">Из этой суммы</option></select></Field><Help label="Как выбрать оплату процентов" text="Например, вносите дополнительно 10 000 ₽. «В обычном платеже»: все 10 000 ₽ уменьшат долг, а проценты оплатятся вместе с обычным платежом. «Из этой суммы»: банк вычтет проценты из 10 000 ₽ и на остаток уменьшит долг. Не знаете правило? Оставьте «Не знаю»: покажем оба результата, если они различаются."/></div>
+
       </div>
-      <Help label="Как работает расчёт" text="Введите сумму сверх обычного платежа. Калькулятор берёт долг и проценты из загруженного графика банка; прошлые оплаты уже учтены. Обычные платежи предполагаются внесёнными вовремя. Если даты совпадают, сначала проходит обычный платёж. Точный новый график выдаст банк."/>
+      <Help label="Как работает расчёт" text="Введите сумму сверх обычного платежа. Калькулятор берёт долг и проценты из загруженного графика банка; прошлые оплаты уже учтены. Обычные платежи предполагаются внесёнными вовремя. В день ежемесячного платежа вся досрочная сумма уменьшает долг. Между платежами из неё сначала вычитаются начисленные проценты."/>
       {error&&<p role="alert">{error}</p>}<button className="button primary" disabled={busy}>{busy?'Рассчитываем…':'Рассчитать'}</button>
     </form>}
-    {result&&<div ref={resultRef} className="credit-result" role="status"><div className="f-head"><h3>Предварительный расчёт</h3><Help label="Насколько точен результат" text={result.basis==='ORIGINAL_SCHEDULE'?'Прогноз по исходному графику с учётом досрочных платежей из истории. Точные суммы и даты подтвердит банк.':`Расчёт по банковскому графику${result.bank_snapshot_date?' на '+date(result.bank_snapshot_date):''}. Точные суммы и даты после досрочной оплаты подтвердит банк.`}/></div>
-      {result.policy_changes_result?<><p className="credit-pdf-note">Результат зависит от того, вычтет ли банк проценты из внесённой суммы.</p>{result.policy_variants.map((v:any)=><ForecastOutcome key={v.interest_policy} result={v} label={policyName(v.interest_policy)}/>)}{result.policy_errors?.map((v:any)=><p className="credit-policy-warning" key={v.interest_policy}><b>{policyName(v.interest_policy)}.</b> {v.message}</p>)}</>:<ForecastOutcome result={result}/>}
+    {result&&<div ref={resultRef} className="credit-result" role="status"><div className="f-head"><h3>Предварительный расчёт</h3><Help label="Насколько точен результат" text={result.basis==='INSTALLMENT'?'Прогноз по беспроцентной рассрочке. Досрочная сумма уменьшает основной долг.':result.basis==='ORIGINAL_SCHEDULE'?'Прогноз по исходному графику с учётом досрочных платежей из истории. Точные суммы и даты подтвердит банк.':`Расчёт по банковскому графику${result.bank_snapshot_date?' на '+date(result.bank_snapshot_date):''}. Точные суммы и даты после досрочной оплаты подтвердит банк.`}/></div>
+      <ForecastOutcome result={result}/>
     </div>}
   </Modal>
 }

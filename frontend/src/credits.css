@@ -122,3 +122,16 @@
 .credit-policy-warning{font-size:11px;line-height:1.5;color:#6F644A;background:#FCF9F0;border-radius:8px;padding:10px}
 @keyframes credit-pdf-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.credit-pdf-spinner{animation:none;border-right-color:#147F74}}
+
+.credit-import-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  margin: 12px 0;
+}
+.credit-import-summary dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}

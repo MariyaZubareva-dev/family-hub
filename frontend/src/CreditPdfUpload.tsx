@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react'
 import {Field,request} from './FinanceScreen'
 type Row={date:string;payment:number;principal:number;interest:number;fees:number;balance:number}
-type Extracted={rows:{date:string;values:number[]}[];column_count:number;pages:number;source:string;warnings:string[];skipped_lines:number;today?:string}
+type Extracted={rows:{date:string;values:number[]}[];column_count:number;pages:number;source:string;warnings:string[];skipped_lines:number;today?:string;document_date?:string;mapping?:Mapping}
+type Mapping={payment:number;principal:number;interest:number;fees:number;balance:number}
 const money=(value:number)=>value.toLocaleString('ru-RU',{maximumFractionDigits:2})
 const readPdf=(file:File)=>new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve('data:application/pdf;base64,'+String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('Не удалось прочитать PDF. Выберите файл ещё раз.'));reader.readAsDataURL(file)})
 export function CreditFilePicker({label,accept,disabled,onFile}:{
@@ -31,7 +32,7 @@ export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,inc
     setError('')
     if(file.size>8*1024*1024){setError('Выберите PDF размером до 8 МБ.');return}
     setLoading(true);onBusy(true)
-    try{const result=await request(`/credits/${creditId}/bank-schedule/import-pdf`,'POST',{pdf_data:await readPdf(file)});setData(result.data);setMapping({payment:-1,principal:-1,interest:-1,fees:-2,balance:-1})}catch(e){setError(e instanceof Error?e.message:'Не удалось прочитать PDF.')}finally{setLoading(false);onBusy(false)}
+    try{const result=await request(`/credits/${creditId}/bank-schedule/import-pdf`,'POST',{pdf_data:await readPdf(file)});setData(result.data);setMapping(result.data.mapping??{payment:-1,principal:-1,interest:-1,fees:-2,balance:-1})}catch(e){setError(e instanceof Error?e.message:'Не удалось прочитать PDF.')}finally{setLoading(false);onBusy(false)}
   }
   useEffect(()=>{if(incomingFile&&consumed.current!==incomingFile){consumed.current=incomingFile;void upload(incomingFile)}},[incomingFile])
   const apply=()=>{
@@ -48,8 +49,9 @@ export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,inc
       balance=row.balance;previous=row.date
     }
     const today=data.today||new Date().toLocaleDateString('sv-SE')
+    const cutoff=data.document_date&&data.document_date<today?data.document_date:today
     let boundary=-1
-    for(let i=0;i<rows.length;i++)if(rows[i].date<=today)boundary=i
+    for(let i=0;i<rows.length;i++)if(rows[i].date<cutoff)boundary=i
     // A complete bank schedule may include origination and payments already made.
     const origin=rows[0].payment===0&&rows[0].principal===0&&rows[0].interest===0&&rows[0].fees===0
     const start=original?Number(origin):Math.max(boundary+1,Number(origin))
@@ -67,4 +69,54 @@ export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,inc
       <button type="button" className="button secondary" disabled={Object.values(mapping).includes(-1)} onClick={apply}>Перенести в график</button>
     </section>}
   </div>
+}
+
+
+type CreditDraft={
+  principal:number;annual_rate:number;standard_payment:number;term_months:number;start_date:string;
+  bank_schedule:{as_of:string;opening_balance:number;rows:Row[]}
+}
+
+export function CreditFromPdf({onSaved,onBusy}:{onSaved:(id:string)=>void;onBusy:(busy:boolean)=>void}){
+  const [pdf,setPdf]=useState(''),[name,setName]=useState(''),[busy,setBusy]=useState(false)
+  const [draft,setDraft]=useState<CreditDraft|null>(null),[error,setError]=useState('')
+  const run=async (action:()=>Promise<void>)=>{
+    setBusy(true);onBusy(true);setError('')
+    try{await action()}catch(error){setError(error instanceof Error?error.message:'Не удалось обработать график.')}
+    finally{setBusy(false);onBusy(false)}
+  }
+  const load=(file:File)=>{
+    setDraft(null);setPdf('')
+    if(file.size>8*1024*1024){setError('Выберите PDF размером до 8 МБ.');return}
+    void run(async()=>{
+      const encoded=await readPdf(file)
+      const result=await request('/credits/import-pdf','POST',{pdf_data:encoded})
+      setPdf(encoded);setDraft(result.data)
+    })
+  }
+  return <form className="f-form" onSubmit={event=>{
+    event.preventDefault()
+    if(!draft||busy)return
+    void run(async()=>{
+      const result=await request('/credits/import-pdf','POST',{pdf_data:pdf,name:name.trim()||undefined,confirm:true})
+      onSaved(result.data.id)
+    })
+  }}>
+    <CreditFilePicker label="Загрузить график банка (PDF)" accept=".pdf,application/pdf" disabled={busy} onFile={load}/>
+    {!draft&&!busy&&<p className="credit-pdf-note">Выберите полный график с датой выдачи, первоначальной суммой и платежами до погашения.</p>}
+    {busy&&<p role="status">Обрабатываем график…</p>}
+    {error&&<p className="f-message f-error" role="alert">{error}</p>}
+    {draft&&<>
+      <Field label="Название"><input placeholder="Кредит" maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></Field>
+      <dl className="credit-import-summary">
+        <dt>Сумма кредита</dt><dd>{money(draft.principal)} ₽</dd>
+        <dt>Ставка по графику</dt><dd>{draft.annual_rate>0?`≈ ${money(draft.annual_rate)}% годовых`:'—'}</dd>
+        <dt>Остаток на {draft.bank_schedule.as_of.split('-').reverse().join('.')}</dt><dd>{money(draft.bank_schedule.opening_balance)} ₽</dd>
+        <dt>Ближайший платёж</dt><dd>{money(draft.standard_payment)} ₽</dd>
+        <dt>Срок по этому графику</dt><dd>{draft.term_months} мес.</dd>
+        <dt>Последний платёж</dt><dd>{draft.bank_schedule.rows.at(-1)?.date.split('-').reverse().join('.')}</dd>
+      </dl>
+      <button className="button primary" disabled={busy}>Создать кредит</button>
+    </>}
+  </form>
 }

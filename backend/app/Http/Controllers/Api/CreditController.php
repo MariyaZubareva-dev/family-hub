@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api;
 
 use App\Models\Credit;
 use App\Models\CreditPrepayment;
+use App\Services\Finance\CreditSchedule;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -132,12 +134,20 @@ class CreditController extends BaseApiController
         }
 
         $earliestPrepayment = $credit->prepayments()->min('paid_on');
-        if ($earliestPrepayment && $effectiveFirstPaymentDate->gt(Carbon::parse($earliestPrepayment))) {
-            return response()->json(['message' => 'Первый платёж не может быть позже уже внесённого досрочного платежа.'], 422);
+        if (isset($data['start_date']) && $earliestPrepayment
+            && $effectiveStartDate->gt(Carbon::parse($earliestPrepayment))) {
+            return response()->json(['message' => 'Дата договора не может быть позже уже внесённого досрочного платежа.'], 422);
         }
 
-        $credit->update($data);
-        app(\App\Services\Finance\CreditSchedule::class)->invalidate($credit);
+        DB::transaction(function () use ($credit, $data) {
+            $locked = Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
+            $locked->fill($data);
+            $reloadBankSchedule = $locked->isDirty(['principal', 'annual_rate', 'term_months', 'start_date', 'first_payment_date', 'payment_schedule']);
+            $locked->save();
+            if ($reloadBankSchedule) {
+                app(CreditSchedule::class)->invalidate($locked);
+            }
+        });
         return response()->json(['data' => $credit->fresh()->load(['prepayments' => fn ($query) => $query->orderBy('paid_on')])]);
     }
 
@@ -161,19 +171,21 @@ class CreditController extends BaseApiController
             'comment' => ['nullable', 'string', 'max:255'],
             'interest_policy' => ['nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
             'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
+            'automatic' => ['sometimes', 'boolean'],
         ]);
 
-        $this->validatePrincipalAmount($data['principal_amount'] ?? null, $data['amount']);
-
-        $prepayment = CreditPrepayment::create([
-            ...$data,
-            'recalculation_mode' => $data['recalculation_mode'] ?? $credit->recalculation_mode,
-            'credit_id' => $credit->id,
-            'created_by' => $membership->user_id,
-        ]);
-
-        app(\App\Services\Finance\CreditSchedule::class)->invalidate($credit,'PREPAYMENTS');
-
+        $prepayment = DB::transaction(function () use ($credit, $data, $membership) {
+            $loan = Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
+            $values = $this->automaticPrepayment($loan, $data);
+            $this->validatePrincipalAmount($values['principal_amount'] ?? null, $values['amount']);
+            $payment = $loan->prepayments()->create([
+                ...$values,
+                'recalculation_mode' => $values['recalculation_mode'] ?? $loan->recalculation_mode,
+                'created_by' => $membership->user_id,
+            ]);
+            app(CreditSchedule::class)->invalidate($loan, 'PREPAYMENTS');
+            return $payment;
+        });
         return response()->json(['data' => $prepayment], 201);
     }
 
@@ -189,12 +201,66 @@ class CreditController extends BaseApiController
             'comment' => ['sometimes', 'nullable', 'string', 'max:255'],
             'interest_policy' => ['sometimes', 'nullable', 'in:NEXT_PAYMENT,FROM_PREPAYMENT'],
             'principal_amount' => ['nullable', 'numeric', 'gt:0', 'decimal:0,2'],
+            'automatic' => ['sometimes', 'boolean'],
         ]);
-        $principal = array_key_exists('principal_amount', $data) ? $data['principal_amount'] : $prepayment->principal_amount;
-        $this->validatePrincipalAmount($principal, $data['amount'] ?? $prepayment->amount);
-        $prepayment->update($data);
-        app(\App\Services\Finance\CreditSchedule::class)->invalidate($credit,'PREPAYMENTS');
-        return response()->json(['data' => $prepayment->fresh()]);
+        $updated = DB::transaction(function () use ($credit, $prepayment, $data) {
+            $loan = Credit::whereKey($credit->id)->lockForUpdate()->firstOrFail();
+            $payment = $loan->prepayments()->whereKey($prepayment->id)->lockForUpdate()->firstOrFail();
+            $values = $this->automaticPrepayment($loan, $data, $payment);
+            $principal = array_key_exists('principal_amount', $values) ? $values['principal_amount'] : $payment->principal_amount;
+            $this->validatePrincipalAmount($principal, $values['amount'] ?? $payment->amount);
+            $payment->update($values);
+            app(CreditSchedule::class)->invalidate($loan, 'PREPAYMENTS');
+            return $payment;
+        });
+        return response()->json(['data' => $updated]);
+    }
+
+    public function previewPrepayment(Request $request, Credit $credit, CreditSchedule $schedule): JsonResponse
+    {
+        $this->assertAdmin($this->membership($request, $credit->family_id));
+        $today = now($credit->family->timezone ?: 'Europe/Moscow')->toDateString();
+        $data = $request->validate([
+            'paid_on' => ['required','date_format:Y-m-d','after_or_equal:'.$credit->start_date->toDateString(),'before_or_equal:'.$today],
+            'amount' => ['required','numeric','gt:0','decimal:0,2'],
+            'recalculation_mode' => ['required','in:TERM,PAYMENT'],
+            'editing' => ['nullable','ulid'],
+        ]);
+        $payment = isset($data['editing']) ? $credit->prepayments()->findOrFail($data['editing']) : null;
+        if ($payment?->principal_amount !== null && $this->samePayment($payment, $data)) {
+            return response()->json(['data' => [
+                'principal' => (float) $payment->principal_amount,
+                'interest' => round((float) $payment->amount - (float) $payment->principal_amount, 2),
+            ]]);
+        }
+        unset($data['editing']);
+        return response()->json(['data' => $schedule->prepaymentBreakdown($credit, $data, $payment?->id)]);
+    }
+
+    private function samePayment(CreditPrepayment $payment, array $data): bool
+    {
+        return $payment->paid_on->toDateString() === $data['paid_on'] && (float) $payment->amount === (float) $data['amount'];
+    }
+
+    private function automaticPrepayment(Credit $loan, array $data, ?CreditPrepayment $payment = null): array
+    {
+        $automatic = $data['automatic'] ?? false;
+        unset($data['automatic']);
+        if (!$automatic) {
+            return $data;
+        }
+
+        $scenario = [
+            'paid_on' => Carbon::parse($data['paid_on'] ?? $payment?->paid_on)->toDateString(),
+            'amount' => $data['amount'] ?? $payment?->amount,
+            'recalculation_mode' => $data['recalculation_mode'] ?? $payment?->recalculation_mode ?? $loan->recalculation_mode,
+        ];
+        unset($data['principal_amount'], $data['interest_policy']);
+        if ($payment?->principal_amount !== null && $this->samePayment($payment, $scenario)) {
+            return $data;
+        }
+        app(CreditSchedule::class)->prepaymentBreakdown($loan, $scenario, $payment?->id);
+        return [...$data, 'interest_policy' => 'FROM_PREPAYMENT', 'principal_amount' => null];
     }
 
     private function validatePrincipalAmount(mixed $principal, mixed $amount): void

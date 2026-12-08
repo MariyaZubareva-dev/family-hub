@@ -1,7 +1,7 @@
 <?php
 namespace App\Http\Controllers\Api;
-use App\Models\{Credit,CreditPayment};
-use App\Services\Finance\CreditSchedule;
+use App\Models\{Credit,CreditPayment,Family};
+use App\Services\Finance\{BankCreditDraft,CreditPdfImporter,CreditSchedule};
 use Illuminate\Http\{JsonResponse,Request};
 use Illuminate\Support\Facades\DB;
 
@@ -84,7 +84,11 @@ class CreditLedgerController extends BaseApiController
                 abort_if($locked->prepayments()->whereDate('paid_on', '>', $validated['as_of'])->exists(), 422,
                     'Актуальный график должен учитывать последний досрочный платёж. Для графика на дату выдачи выберите «Исходный график».');
             }
-            $graph=$validated;unset($graph['base_version']);$graph['version']=(int)($locked->bank_schedule['version']??0)+1;
+            $graph=$validated;
+            if (isset($locked->bank_schedule['import_hash'])) {
+                $graph['import_hash'] = $locked->bank_schedule['import_hash'];
+            }
+            unset($graph['base_version']);$graph['version']=(int)($locked->bank_schedule['version']??0)+1;
             $graph['prepayment_basis']=$schedule->prepaymentBasis($locked,$graph['as_of']);
             $graph['included_payment_ids']=$locked->payments()->whereDate('paid_on','<=',$graph['as_of'])->pluck('id')->all();
             $locked->update(['bank_schedule'=>$graph]);return $locked;
@@ -95,17 +99,52 @@ class CreditLedgerController extends BaseApiController
     {
         $loan=$this->credit($request,$credit);$loan->load('payments');
         $data=$request->validate(['paid_on'=>['required','date_format:Y-m-d'],'amount'=>['required','numeric','gt:0'],
-            'recalculation_mode'=>['required','in:TERM,PAYMENT'],'interest_policy'=>['required','in:NEXT_PAYMENT,FROM_PREPAYMENT,AUTO']]);
+            'recalculation_mode'=>['required','in:TERM,PAYMENT'],'interest_policy'=>['sometimes','in:NEXT_PAYMENT,FROM_PREPAYMENT,AUTO']]);
         return response()->json(['data'=>$schedule->forecast($loan,$data,now($loan->family->timezone?:'Europe/Moscow')->toDateString())]);
     }
-    public function importPdf(Request $request,string $credit,\App\Services\Finance\CreditPdfImporter $importer): JsonResponse
+    public function importNewCredit(Request $request, CreditPdfImporter $importer, BankCreditDraft $draft, CreditSchedule $schedule): JsonResponse
     {
-        $loan=$this->credit($request,$credit,true);
+        $member = $this->membership($request);
+        $this->assertAdmin($member);
+        $options = $request->validate(['confirm' => ['sometimes', 'boolean'], 'name' => ['nullable', 'string', 'max:120']]);
+        $today = now($member->family->timezone ?: 'Europe/Moscow')->toDateString();
+        $bytes = $this->pdfBytes($request);
+        $data = $draft->build($importer->import($bytes), $today, $schedule);
+        if (!($options['confirm'] ?? false)) {
+            return response()->json(['data' => $data]);
+        }
+
+        $hash = hash('sha256', $bytes);
+        $loan = DB::transaction(function () use ($data, $options, $member, $hash) {
+            Family::whereKey($member->family_id)->lockForUpdate()->firstOrFail();
+            return Credit::where('family_id', $member->family_id)->where('bank_schedule->import_hash', $hash)->first()
+                ?? Credit::create([
+                    ...$data, 'bank_schedule' => [...$data['bank_schedule'], 'import_hash' => $hash],
+                    'type' => 'CREDIT', 'name' => $options['name'] ?? 'Кредит',
+                    'family_id' => $member->family_id, 'created_by' => $member->user_id,
+                    'recalculation_mode' => 'TERM', 'status' => 'ACTIVE',
+                ]);
+        });
+        return response()->json(['data' => $loan], $loan->wasRecentlyCreated ? 201 : 200);
+    }
+
+    public function importPdf(Request $request, string $credit, CreditPdfImporter $importer, BankCreditDraft $draft): JsonResponse
+    {
+        $loan = $this->credit($request, $credit, true);
+        $document = $importer->import($this->pdfBytes($request));
+        return response()->json(['data' => [
+            ...$document, 'mapping' => $draft->mapping($document),
+            'today' => now($loan->family->timezone ?: 'Europe/Moscow')->toDateString(),
+        ]]);
+    }
+
+    private function pdfBytes(Request $request): string
+    {
         $data=$request->validate(['pdf_data'=>['required','string','max:11200000']]);
         $parts=explode(',',$data['pdf_data'],2);
         abort_unless(count($parts)===2 && $parts[0]==='data:application/pdf;base64',422,'Выберите PDF-файл.');
         $bytes=base64_decode($parts[1],true);
         abort_unless($bytes!==false && strlen($bytes)<=8*1024*1024,422,'Выберите PDF размером до 8 МБ.');
-        return response()->json(['data'=>[...$importer->import($bytes),'today'=>now($loan->family->timezone?:'Europe/Moscow')->toDateString()]]);
+        return $bytes;
     }
 }

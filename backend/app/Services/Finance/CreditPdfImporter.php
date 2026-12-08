@@ -49,12 +49,32 @@ class CreditPdfImporter
             }
             $parsed=$this->parseText(implode("\n",$extracted));$source=$ocrPages?($ocrPages===$pages?'PDF_OCR':'PDF_MIXED'):'PDF_TEXT';
             abort_unless($parsed['rows'],422,'Не удалось выделить таблицу платежей. Нужен график с датами и отдельными столбцами сумм; CSV и ручной ввод остаются доступны.');
-            return [...$parsed,'pages'=>$pages,'source'=>$source,'warnings'=>array_values(array_filter([$ocrPages?'Это распознавание скана: особенно внимательно проверьте цифры и даты.':'Проверьте извлечённые даты и суммы по документу.',$parsed['duplicate_rows_removed']?'Одинаковые соседние строки на границах страниц объединены: '.$parsed['duplicate_rows_removed'].'.':null,'Сопоставьте столбцы. Затем укажите дату и основной долг на начало графика. Сохранение выполняется отдельно.']))];
+            $documentDate = $this->headerDate($text, 'ГРАФИК[ \t]+ПЛАТЕЖЕЙ');
+            $issueDate = $this->headerDate($text, 'Дата фактического(?:\s+предоставления кредита)?');
+            return [...$parsed,'document_date'=>$documentDate,'issue_date'=>$issueDate,'pages'=>$pages,'source'=>$source,'warnings'=>array_values(array_filter([$ocrPages?'Это распознавание скана: особенно внимательно проверьте цифры и даты.':'Проверьте извлечённые даты и суммы по документу.',$parsed['duplicate_rows_removed']?'Одинаковые соседние строки на границах страниц объединены: '.$parsed['duplicate_rows_removed'].'.':null,'Сопоставьте столбцы. Затем укажите дату и основной долг на начало графика. Сохранение выполняется отдельно.']))];
         }finally{
             foreach(glob($dir.'/*')?:[] as $temporary)@unlink($temporary);
             @rmdir($dir);
         }
     }
+    private function headerDate(string $text, string $label): ?string
+    {
+        if (preg_match('/'.$label.'\s+(\d{2})\.(\d{2})\.(\d{4})(?=\s|$)/ui', $text, $match)) {
+            [$day, $month, $year] = array_map('intval', array_slice($match, 1));
+        } elseif (preg_match('/'.$label.'\s+"?(\d{1,2})"?\s+(\p{L}+)\s+(\d{4})(?=\s|$)/ui', $text, $match)) {
+            $months = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля',
+                'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+            $index = array_search(mb_strtolower($match[2]), $months, true);
+            if ($index === false) {
+                return null;
+            }
+            [$day, $month, $year] = [(int) $match[1], $index + 1, (int) $match[3]];
+        } else {
+            return null;
+        }
+        return checkdate($month, $day, $year) ? sprintf('%04d-%02d-%02d', $year, $month, $day) : null;
+    }
+
     private function pagesWithImages(string $file): array
     {
         $images=$this->process(['pdfimages','-list',$file],10);

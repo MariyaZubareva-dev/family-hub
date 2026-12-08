@@ -31,6 +31,57 @@ class CreditLedgerTest extends TestCase
     }
     private function url(string $suffix): string{return '/api/v1/credits/'.$this->credit->id.'/'.$suffix;}
     private function forecast(array $extra=[]): array{return array_replace(['paid_on'=>'2026-10-22','amount'=>100,'recalculation_mode'=>'TERM','interest_policy'=>'NEXT_PAYMENT'],$extra);}
+    public function test_credit_is_previewed_and_created_from_pdf_without_manual_contract_fields(): void
+    {
+        $document=['column_count'=>4,'skipped_lines'=>0,'document_date'=>'2026-10-22','rows'=>[
+            ['date'=>'2026-09-10','values'=>[0,0,0,1000]],
+            ['date'=>'2026-10-10','values'=>[300,20,320,700]],
+            ['date'=>'2026-11-10','values'=>[300,14,314,400]],
+            ['date'=>'2026-12-10','values'=>[400,8,408,0]],
+        ]];
+        $this->mock(\App\Services\Finance\CreditPdfImporter::class)->shouldReceive('import')
+            ->times(3)->with('%PDF-test')->andReturn($document);
+        $request=['pdf_data'=>'data:application/pdf;base64,'.base64_encode('%PDF-test')];
+        $this->postJson('/api/v1/credits/import-pdf',$request)->assertOk()
+            ->assertJsonPath('data.principal',1000)->assertJsonPath('data.bank_schedule.opening_balance',700)
+            ->assertJsonPath('data.standard_payment',314)->assertJsonPath('data.term_months',3);
+        $this->assertDatabaseCount('credits',1);
+
+        $id = $this->postJson('/api/v1/credits/import-pdf',[...$request,'confirm'=>true,'name'=>'Импорт'])
+            ->assertCreated()->assertJsonPath('data.bank_schedule.basis','BANK')->json('data.id');
+        $this->postJson('/api/v1/credits/import-pdf',[...$request,'confirm'=>true])->assertOk()->assertJsonPath('data.id',$id);
+        $this->getJson('/api/v1/credits')->assertOk()->assertJsonFragment(['planned_amount'=>314,'date'=>'2026-11-10']);
+        $this->assertDatabaseCount('credits',2);
+    }
+
+    public function test_automatic_prepayment_matches_forecast_and_history_split(): void
+    {
+        $graph=['as_of'=>'2026-10-01','opening_balance'=>1000,'base_version'=>0,'rows'=>[
+            ['date'=>'2026-10-15','payment'=>510,'principal'=>500,'interest'=>10,'fees'=>0,'balance'=>500],
+            ['date'=>'2026-11-15','payment'=>515.5,'principal'=>500,'interest'=>15.5,'fees'=>0,'balance'=>0],
+        ]];
+        $this->putJson($this->url('bank-schedule'),$graph)->assertOk();
+        $sameDay=['paid_on'=>'2026-10-15','amount'=>100,'recalculation_mode'=>'TERM'];
+        $this->getJson($this->url('prepayments/preview').'?'.http_build_query($sameDay))->assertOk()
+            ->assertJsonPath('data.principal',100)->assertJsonPath('data.interest',0);
+        $later=[...$sameDay,'paid_on'=>'2026-10-22'];
+        $this->getJson($this->url('prepayments/preview').'?'.http_build_query($later))->assertOk()
+            ->assertJsonPath('data.principal',96.5)->assertJsonPath('data.interest',3.5);
+        $this->postJson($this->url('forecast'),$later)->assertOk()
+            ->assertJsonPath('data.prepayment.principal',96.5)->assertJsonPath('data.prepayment.interest',3.5);
+        $id=$this->postJson($this->url('prepayments'),[...$later,'automatic'=>true])->assertCreated()
+            ->assertJsonPath('data.interest_policy','FROM_PREPAYMENT')->json('data.id');
+        $this->getJson('/api/v1/credits')->assertOk()->assertJsonPath('data.0.summary.prepayment_breakdown.'.$id.'.principal',96.5)
+            ->assertJsonPath('data.0.summary.prepayment_breakdown.'.$id.'.interest',3.5);
+    }
+
+    public function test_installment_forecast_does_not_need_a_bank_schedule(): void
+    {
+        $this->postJson($this->url('forecast'),['paid_on'=>'2026-10-22','amount'=>200,'recalculation_mode'=>'TERM'])
+            ->assertOk()->assertJsonPath('data.basis','INSTALLMENT')
+            ->assertJsonPath('data.prepayment.interest',0)->assertJsonPath('data.last_payment_date','2026-12-22');
+    }
+
     public function test_monthly_payment_create_edit_delete_and_summary_without_duplicate_expenses(): void
     {
         $this->getJson('/api/v1/credits')->assertOk()->assertJsonPath('data.0.summary.last_payment_date','2027-01-22')->assertJsonPath('data.0.summary.last_paid_on',null);
@@ -61,7 +112,7 @@ class CreditLedgerTest extends TestCase
         $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.next_payment.amount',200)->assertJsonPath('data.0.summary.next_payment.paid_amount',0)
             ->assertJsonPath('data.0.summary.regular_schedule.0.date','2026-10-04')->assertJsonPath('data.0.summary.regular_schedule.0.status','PAID')
             ->assertJsonPath('data.0.summary.payment_history.0.included_in_bank_snapshot',true)->assertJsonPath('data.0.summary.payment_history.0.display_scheduled_on','2026-10-04');
-        $this->assertDatabaseHas('credit_payments',['id'=>$payment,'scheduled_on'=>'2026-11-22','amount'=>150]);
+        $this->assertTrue($this->credit->payments()->whereKey($payment)->whereDate('scheduled_on','2026-11-22')->where('amount',150)->exists());
         $this->putJson($this->url('schedule-payment'),['scheduled_on'=>'2026-10-04','paid'=>false,'base_version'=>1])->assertOk();
         $this->assertDatabaseCount('credit_payments',0);
     }
@@ -82,7 +133,7 @@ class CreditLedgerTest extends TestCase
         $mark=['scheduled_on'=>'2026-11-22','paid_on'=>'2026-10-20','paid'=>true,'base_version'=>1];
         $this->putJson($this->url('schedule-payment'),$mark)->assertOk()->assertJsonPath('data.regular_schedule.0.status','PAID')->assertJsonPath('data.regular_schedule.0.paid_on','2026-10-20');
         $this->putJson($this->url('schedule-payment'),$mark)->assertOk();$this->assertDatabaseCount('credit_payments',1);
-        $this->assertDatabaseHas('credit_payments',['credit_id'=>$this->credit->id,'scheduled_on'=>'2026-11-22','paid_on'=>'2026-10-20','amount'=>200]);
+        $this->assertTrue($this->credit->payments()->whereDate('scheduled_on','2026-11-22')->whereDate('paid_on','2026-10-20')->where('amount',200)->exists());
         $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.regular_schedule.1.status','UPCOMING')->assertJsonPath('data.0.summary.next_payment.date','2026-12-22');
         $this->putJson($this->url('schedule-payment'),[...$mark,'base_version'=>0])->assertConflict();
         $this->putJson($this->url('schedule-payment'),[...$mark,'paid'=>false])->assertOk()->assertJsonPath('data.regular_schedule.0.status','UPCOMING');
@@ -279,7 +330,7 @@ class CreditLedgerTest extends TestCase
         ]];
         $this->putJson($this->url('bank-schedule'),$graph)->assertOk();
         $id=$this->postJson($this->url('prepayments'),['paid_on'=>'2026-10-11','amount'=>200,'recalculation_mode'=>'TERM'])->json('data.id');
-        $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.projection_available',false);
+        $this->getJson('/api/v1/credits')->assertJsonPath('data.0.summary.projection_available',true);
         $this->patchJson('/api/v1/credit-prepayments/'.$id,['interest_policy'=>'NEXT_PAYMENT'])->assertOk();
         $service=app(\App\Services\Finance\CreditSchedule::class);$next=$service->projection($this->credit->fresh());
         $expected=round(1000*.01*10/31+800*.01*21/31,2);

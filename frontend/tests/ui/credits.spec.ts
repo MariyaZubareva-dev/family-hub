@@ -14,6 +14,7 @@ async function setup(page:Page){
     else if(path==='/credits')data=[credit]
     else if(path==='/credits/c1'&&method==='PATCH'){Object.assign(credit,body);data=credit}
     else if(path==='/credits/c1/payments'){data={...body,id:'pay1'};credit.payments.push(data);credit.summary.last_paid_on=body.paid_on}
+    else if(path==='/credits/c1/prepayments/preview')data={principal:90,interest:10}
     else if(path==='/credits/c1/prepayments'){data={...body,id:'early2'};credit.prepayments.push(data)}
     else if(path==='/credits/c1/schedule-payment'){
       if(!body.paid)credit.payments=credit.payments.filter((p:any)=>p.scheduled_on!==body.scheduled_on)
@@ -76,25 +77,42 @@ test('bank snapshot history is paid and does not create a false remaining balanc
   await page.getByRole('tab',{name:'История',exact:true}).click();const row=page.locator('.credit-history-row').filter({hasText:'Учтено банком'});await expect(row).toContainText('04.10.2026');await expect(row).not.toContainText('04.11.2026')
   await expect(page.getByText('Оплаченных платежей пока нет.',{exact:true})).toHaveCount(0);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
-test('new and edited prepayments save the bank interest policy',async({page})=>{
-  const state=await setup(page);await page.getByRole('button',{name:'Досрочный платёж',exact:true}).click()
-  let dialog=page.getByRole('dialog',{name:'Досрочный платёж',exact:true});await dialog.getByLabel('Сумма оплаты, ₽').fill('100');await dialog.getByLabel('Проценты при досрочном платеже').selectOption('FROM_PREPAYMENT');await dialog.getByRole('button',{name:'Сохранить платёж',exact:true}).click()
-  await expect.poll(()=>state.requests.find(r=>r.path==='/credits/c1/prepayments')?.body.interest_policy).toBe('FROM_PREPAYMENT')
-  await page.getByRole('tab',{name:'История',exact:true}).click();await page.getByRole('button',{name:'Изменить досрочный платёж от 01.03.2026'}).click();dialog=page.getByRole('dialog',{name:'Изменить досрочный платёж',exact:true})
-  await dialog.getByLabel('Проценты при досрочном платеже').selectOption('NEXT_PAYMENT');await dialog.getByRole('button',{name:'Сохранить оплату'}).click();await expect(dialog).toHaveCount(0);expect(state.credit.prepayments[0].interest_policy).toBe('NEXT_PAYMENT')
-})
-test('prepayment accepts the bank’s exact principal without asking for the interest rule',async({page})=>{
+test('prepayment shows the calculated split and submits only the payment inputs',async({page})=>{
   const state=await setup(page)
   await page.getByRole('button',{name:'Досрочный платёж',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'Досрочный платёж',exact:true})
-  await dialog.getByLabel('Сумма оплаты, ₽').fill('210')
-  await dialog.getByLabel('В основной долг, ₽').fill('200')
-  await dialog.getByLabel('Комментарий').fill('Материнский капитал')
-  await expect(dialog.getByLabel('Проценты при досрочном платеже')).toHaveCount(0)
+  await dialog.getByLabel('Сумма оплаты, ₽').fill('100')
+  await expect(dialog.getByRole('status')).toContainText('В основной долг 90 ₽ · проценты 10 ₽')
+  await expect(dialog.getByLabel('Комментарий')).toHaveCount(0)
+  await dialog.getByLabel('Что уменьшить').selectOption('PAYMENT')
   await dialog.getByRole('button',{name:'Сохранить платёж',exact:true}).click()
-  await expect.poll(()=>state.requests.find(r=>r.path==='/credits/c1/prepayments')?.body).toMatchObject({
-    amount:210,principal_amount:200,interest_policy:'FROM_PREPAYMENT',comment:'Материнский капитал',
+  await expect.poll(()=>state.requests.find(r=>r.path==='/credits/c1/prepayments')?.body).toEqual({
+    amount:100,paid_on:state.today,recalculation_mode:'PAYMENT',automatic:true,
   })
+})
+
+test('new bank credit starts with a PDF preview and leaves installment entry manual',async({page})=>{
+  await setup(page)
+  await page.route('**/api/v1/credits/import-pdf',route=>{
+    const data=route.request().postDataJSON().confirm?{id:'c1'}:{
+      principal:600,annual_rate:10,standard_payment:200,term_months:3,
+      bank_schedule:{as_of:'2026-10-22',opening_balance:600,rows:[{date:'2027-01-22'}]},
+    }
+    return route.fulfill({json:{data}})
+  })
+  await page.getByRole('button',{name:'＋ Добавить',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'Новый кредит или рассрочка',exact:true})
+  await expect(dialog.getByRole('button',{name:'Загрузить график банка (PDF)'})).toBeVisible()
+  await dialog.getByLabel('Тип',{exact:true}).selectOption('INSTALLMENT')
+  await expect(dialog.getByLabel('Сумма, ₽',{exact:true})).toBeVisible()
+  await dialog.getByLabel('Тип',{exact:true}).selectOption('CREDIT')
+  await dialog.getByLabel('Загрузить график банка (PDF)',{exact:true}).setInputFiles({
+    name:'bank.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture'),
+  })
+  await expect(dialog.locator('.credit-import-summary')).toContainText('600 ₽')
+  await expect(dialog.locator('.credit-import-summary')).toContainText('≈ 10% годовых')
+  await dialog.getByRole('button',{name:'Создать кредит'}).click()
+  await expect(dialog).toHaveCount(0)
 })
 test('monthly contractual amount is editable and persists on reload',async({page})=>{
   const state=await setup(page)
@@ -121,17 +139,17 @@ test('schedule checkbox preserves its selected period across another payment dat
 test('calculator remains usable after recorded prepayments without uploading the same graph again',async({page})=>{
   const state=await setup(page);state.credit.bank_schedule={as_of:'2026-03-01',complete:true,stale:true,stale_reason:'PREPAYMENTS',rows:[]}
   await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click();await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click()
-  const dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true});await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByLabel('Как будут оплачены проценты').selectOption('NEXT_PAYMENT');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click();await expect(dialog).toContainText('Предварительный расчёт')
+  const dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true});await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click();await expect(dialog).toContainText('Предварительный расчёт')
 })
 for(const [width,height] of [[320,480],[320,852],[393,852]])for(const mode of ['TERM','PAYMENT'])test(`calculator shows before, after and an explicit ${mode} reduction at ${width}x${height}`,async({page})=>{
   const state=await setup(page);state.credit.bank_schedule={as_of:'2026-10-04',complete:true,stale:true,stale_reason:'PREPAYMENTS',rows:[]}
   await page.setViewportSize({width,height});await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click();await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click()
   const backgroundScroll=await page.evaluate(()=>window.scrollY)
-  const dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true});await expect(dialog.getByLabel('Как будут оплачены проценты')).toHaveValue('AUTO')
+  const dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true});await expect(dialog.getByLabel('Как будут оплачены проценты')).toHaveCount(0)
   await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByRole('combobox',{name:'Что уменьшить',exact:true}).selectOption(mode);await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
   const result=dialog.getByRole('region',{name:'Результат расчёта'});await expect(result.locator('.credit-impact strong')).toHaveText(mode==='TERM'?'1 месяц':'33,33 ₽');await expect(result.locator('.credit-impact strong')).toBeInViewport()
   await expect(result.locator('.credit-impact-compare')).toContainText(mode==='TERM'?'22.01.2027':'200 ₽');await expect(result.locator('.credit-impact-compare')).toContainText(mode==='TERM'?'22.12.2026':'166,67 ₽')
-  expect(state.requests.find(r=>r.path==='/credits/c1/forecast')?.body.interest_policy).toBe('AUTO');await expect(dialog.getByRole('alert')).toHaveCount(0)
+  expect(state.requests.find(r=>r.path==='/credits/c1/forecast')?.body.interest_policy).toBeUndefined();await expect(dialog.getByRole('alert')).toHaveCount(0)
   expect(await page.evaluate(()=>window.scrollY)).toBe(backgroundScroll)
   expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await page.screenshot({path:`test-results/forecast-${mode}-${width}-${height}.png`})
@@ -144,16 +162,8 @@ test('calculator explains when the final payment falls but the payoff date does 
   await dialog.getByLabel('Досрочная сумма, ₽').fill('10');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
   await expect(dialog.locator('.credit-impact strong')).toHaveText('Не изменится');await expect(dialog.locator('.credit-last-payment')).toContainText('Последний платёж меньше на 10 ₽');await expect(dialog.locator('.credit-last-payment')).toContainText('200 ₽ → 190 ₽')
 })
-test('unknown bank rule shows both distinct outcomes and a tooltip with a concrete example',async({page})=>{
-  const state=await setup(page);state.credit.bank_schedule={complete:true,rows:[]}
-  await page.route('**/api/v1/credits/c1/forecast',route=>route.fulfill({json:{data:{...forecastSample('PAYMENT'),interest_policy:'AUTO',policy_changes_result:true,policy_errors:[],policy_variants:[forecastSample('PAYMENT',{payment_after:160,payment_reduction:40}),forecastSample('PAYMENT',{interest_policy:'FROM_PREPAYMENT',payment_after:165,payment_reduction:35})]}}}))
-  await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click();await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click();const dialog=page.getByRole('dialog')
-  await dialog.getByRole('button',{name:'Как выбрать оплату процентов',exact:true}).click();await expect(page.getByRole('tooltip')).toContainText('10 000 ₽');await dialog.getByRole('button',{name:'Как выбрать оплату процентов',exact:true}).click()
-  await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
-  await expect(dialog.getByRole('region',{name:'Проценты — в обычном платеже'}).locator('.credit-impact strong')).toHaveText('40 ₽');await expect(dialog.getByRole('region',{name:'Проценты — из досрочной суммы'}).locator('.credit-impact strong')).toHaveText('35 ₽')
-})
-test('bank CSV validates columns, saves graph and requires an explicit interest policy for estimate',async({page})=>{
-  const state=await setup(page);await page.setViewportSize({width:320,height:852})
+test('bank CSV validates columns, saves graph and calculates with automatic interest',async({page})=>{
+  const state=await setup(page);state.credit.type='CREDIT';await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click();await page.setViewportSize({width:320,height:852})
   await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click()
   await expect(page.getByRole('dialog')).toContainText('Для расчёта нужен полный график банка');await page.getByRole('dialog').getByRole('button',{name:'Закрыть',exact:true}).click()
   await page.getByRole('tab',{name:'Данные',exact:true}).click();await page.getByRole('button',{name:'Добавить график',exact:true}).click()
@@ -165,8 +175,8 @@ test('bank CSV validates columns, saves graph and requires an explicit interest 
   await dialog.getByRole('checkbox').check();await dialog.getByRole('button',{name:'Сохранить график'}).click();await expect(dialog).toHaveCount(0)
   expect(state.credit.bank_schedule.rows).toHaveLength(3)
   await page.getByRole('button',{name:'Расчёт досрочного погашения',exact:true}).click();dialog=page.getByRole('dialog',{name:'Расчёт досрочного погашения',exact:true})
-  await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByLabel('Как будут оплачены проценты').selectOption('FROM_PREPAYMENT');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
-  await expect(dialog).toContainText('Предварительный расчёт');expect(state.requests.find(r=>r.path.endsWith('/forecast')).body.interest_policy).toBe('FROM_PREPAYMENT')
+  await dialog.getByLabel('Досрочная сумма, ₽').fill('100');await dialog.getByRole('button',{name:'Рассчитать',exact:true}).click()
+  await expect(dialog).toContainText('Предварительный расчёт');expect(state.requests.find(r=>r.path.endsWith('/forecast')).body.interest_policy).toBeUndefined()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
 
@@ -184,7 +194,7 @@ test('PDF chosen through CSV upload is recognized; origination and historical ro
 })
 
 test('PDF upload shows progress, maps bank columns, preserves existing data on a wrong mapping and saves only after review',async({page})=>{
-  const state=await setup(page)
+  const state=await setup(page);state.credit.type='CREDIT';await page.reload();await page.getByRole('tab',{name:'Кредиты',exact:true}).click()
   let release!:()=>void;const pending=new Promise<void>(resolve=>{release=resolve})
   await page.route('**/api/v1/credits/c1/bank-schedule/import-pdf',async route=>{await pending;await route.fulfill({json:{data:{source:'PDF_TEXT',today:'2026-10-22',pages:2,column_count:5,skipped_lines:0,warnings:['Сверьте график с документом.'],rows:[{date:'2026-11-22',values:[0,400,200,200,0]},{date:'2026-12-22',values:[0,200,200,200,0]},{date:'2027-01-22',values:[0,0,200,200,0]}]}}})})
   await page.setViewportSize({width:320,height:700})

@@ -22,6 +22,8 @@ Route::middleware(BrowserOrTelegramAuthenticate::class)->group(function () {
   Route::post('/auth/link-email', [\App\Http\Controllers\Api\BrowserAuthController::class, 'link'])->middleware('throttle:3,1');
 });
 Route::middleware([BrowserOrTelegramAuthenticate::class, \App\Http\Middleware\FamilySectionAccess::class, \App\Http\Middleware\BroadcastFamilyChange::class])->group(function(){
+  Route::post('/credits/import-pdf',[\App\Http\Controllers\Api\CreditLedgerController::class,'importNewCredit'])->middleware('throttle:6,1');
+  Route::get('/credits/{credit}/prepayments/preview',[\App\Http\Controllers\Api\CreditController::class,'previewPrepayment']);
   Route::post('/credits/{credit}/payments',[\App\Http\Controllers\Api\CreditLedgerController::class,'storePayment']);
   Route::put('/credits/{credit}/schedule-payment',[\App\Http\Controllers\Api\CreditLedgerController::class,'markSchedulePayment']);
   Route::patch('/credit-payments/{payment}',[\App\Http\Controllers\Api\CreditLedgerController::class,'updatePayment']);
