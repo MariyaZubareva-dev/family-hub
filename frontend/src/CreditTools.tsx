@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState, type FormEvent} from 'react'
+import {useEffect,useId,useRef,useState, type FormEvent} from 'react'
 import {Field,Help,Modal,request} from './FinanceScreen'
 import './credits.css'
 import CreditPdfUpload, {CreditFilePicker} from './CreditPdfUpload'
@@ -78,6 +78,7 @@ export default function CreditTools({credit,admin,onSaved}:{credit:any;admin:boo
 }
 function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value:any;onClose:()=>void;onSaved:()=>Promise<void>;onDelete?:()=>void}){
   const early=value.kind==='prepayment'
+  const amountHintId=useId()
   const [form,setForm]=useState({...value,paid_on:value.paid_on?.slice(0,10),scheduled_on:value.scheduled_on?.slice(0,10)})
   const [busy,setBusy]=useState(false),[error,setError]=useState('')
   const [preview,setPreview]=useState<{principal?:number;interest?:number;included_in_bank?:boolean}|null>(null)
@@ -119,7 +120,12 @@ function PaymentEditor({credit,value,onClose,onSaved,onDelete}:{credit:any;value
           const row=credit.bank_schedule?.rows.find((r:Row)=>r.date===e.target.value)
           setForm({...form,scheduled_on:e.target.value,...(!value.id&&row?{amount:Math.max(0,Math.round((row.payment-(credit.payments||[]).filter((p:any)=>p.scheduled_on?.slice(0,10)===row.date).reduce((sum:number,p:any)=>sum+Number(p.amount),0))*100)/100)||''}:{})})
         }}/></Field>}
-        <Field label="Сумма оплаты, ₽"><input required type="number" min="0.01" step="0.01" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></Field>
+        <Field label={early?'Досрочная сумма, ₽':'Сумма оплаты, ₽'}>
+          <input required type="number" min="0.01" step="0.01" aria-describedby={early?amountHintId:undefined} value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/>
+        </Field>
+        {early&&<p id={amountHintId} className="credit-form-hint">
+          Укажите только сумму сверх ежемесячного платежа. Если плановый платёж — 20 000 ₽, а дополнительно внесли 5 000 ₽, укажите 5 000 ₽.
+        </p>}
         {early?<Field label="Что уменьшить"><select value={mode} onChange={e=>setForm({...form,recalculation_mode:e.target.value})}>
           <option value="TERM">Срок кредита</option><option value="PAYMENT">Ежемесячный платёж</option>
         </select></Field>:<Field label="Комментарий"><input maxLength={255} value={form.comment||''} onChange={e=>setForm({...form,comment:e.target.value})}/></Field>}

@@ -81,7 +81,9 @@ test('prepayment shows the calculated split and submits only the payment inputs'
   const state=await setup(page)
   await page.getByRole('button',{name:'Досрочный платёж',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'Досрочный платёж',exact:true})
-  await dialog.getByLabel('Сумма оплаты, ₽').fill('100')
+  const amount=dialog.getByLabel('Досрочная сумма, ₽')
+  await expect(amount).toHaveAccessibleDescription(/только сумму сверх ежемесячного платежа/)
+  await amount.fill('100')
   await expect(dialog.getByRole('status')).toContainText('В основной долг 90 ₽ · проценты 10 ₽')
   await expect(dialog.getByLabel('Комментарий')).toHaveCount(0)
   await dialog.getByLabel('Что уменьшить').selectOption('PAYMENT')
@@ -91,29 +93,36 @@ test('prepayment shows the calculated split and submits only the payment inputs'
   })
 })
 
-test('new bank credit starts with a PDF preview and leaves installment entry manual',async({page})=>{
-  await setup(page)
-  await page.route('**/api/v1/credits/import-pdf',route=>{
-    const data=route.request().postDataJSON().confirm?{id:'c1'}:{
-      principal:600,annual_rate:10,standard_payment:200,term_months:3,
-      bank_schedule:{as_of:'2026-10-22',opening_balance:600,rows:[{date:'2027-01-22'}]},
-    }
-    return route.fulfill({json:{data}})
+for(const {basis,title,nextStep} of [
+  {basis:'ORIGINAL',title:'Исходный график на дату выдачи',nextStep:'начиная с самой ранней'},
+  {basis:'BANK',title:'Актуальный график банка',nextStep:'по 22.10.2026 включительно уже учтены в остатке'},
+]){
+  test(`new bank credit explains the ${basis} PDF before creation`,async({page})=>{
+    await setup(page)
+    await page.route('**/api/v1/credits/import-pdf',route=>{
+      const data=route.request().postDataJSON().confirm?{id:'c1'}:{
+        principal:600,annual_rate:10,standard_payment:200,term_months:3,
+        bank_schedule:{basis,as_of:'2026-10-22',opening_balance:600,rows:[{date:'2027-01-22'}]},
+      }
+      return route.fulfill({json:{data}})
+    })
+    await page.getByRole('button',{name:'＋ Добавить',exact:true}).click()
+    const dialog=page.getByRole('dialog',{name:'Новый кредит или рассрочка',exact:true})
+    await expect(dialog.getByRole('button',{name:'Загрузить график банка (PDF)'})).toBeVisible()
+    await dialog.getByLabel('Тип',{exact:true}).selectOption('INSTALLMENT')
+    await expect(dialog.getByLabel('Сумма, ₽',{exact:true})).toBeVisible()
+    await dialog.getByLabel('Тип',{exact:true}).selectOption('CREDIT')
+    await dialog.getByLabel('Загрузить график банка (PDF)',{exact:true}).setInputFiles({
+      name:'bank.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture'),
+    })
+    await expect(dialog.getByRole('status')).toContainText(title)
+    await expect(dialog.getByRole('status')).toContainText(nextStep)
+    await expect(dialog.locator('.credit-import-summary')).toContainText('600 ₽')
+    await expect(dialog.locator('.credit-import-summary')).toContainText('≈ 10% годовых')
+    await dialog.getByRole('button',{name:'Создать кредит'}).click()
+    await expect(dialog).toHaveCount(0)
   })
-  await page.getByRole('button',{name:'＋ Добавить',exact:true}).click()
-  const dialog=page.getByRole('dialog',{name:'Новый кредит или рассрочка',exact:true})
-  await expect(dialog.getByRole('button',{name:'Загрузить график банка (PDF)'})).toBeVisible()
-  await dialog.getByLabel('Тип',{exact:true}).selectOption('INSTALLMENT')
-  await expect(dialog.getByLabel('Сумма, ₽',{exact:true})).toBeVisible()
-  await dialog.getByLabel('Тип',{exact:true}).selectOption('CREDIT')
-  await dialog.getByLabel('Загрузить график банка (PDF)',{exact:true}).setInputFiles({
-    name:'bank.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-fixture'),
-  })
-  await expect(dialog.locator('.credit-import-summary')).toContainText('600 ₽')
-  await expect(dialog.locator('.credit-import-summary')).toContainText('≈ 10% годовых')
-  await dialog.getByRole('button',{name:'Создать кредит'}).click()
-  await expect(dialog).toHaveCount(0)
-})
+}
 test('monthly contractual amount is editable and persists on reload',async({page})=>{
   const state=await setup(page)
   await page.getByRole('button',{name:'Изменить условия кредита'}).click()

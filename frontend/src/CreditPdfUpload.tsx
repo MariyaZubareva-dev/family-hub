@@ -74,7 +74,7 @@ export default function CreditPdfUpload({creditId,disabled,onBusy,onImported,inc
 
 type CreditDraft={
   principal:number;annual_rate:number;standard_payment:number;term_months:number;start_date:string;
-  bank_schedule:{as_of:string;opening_balance:number;rows:Row[]}
+  bank_schedule:{basis:'ORIGINAL'|'BANK';as_of:string;opening_balance:number;rows:Row[]}
 }
 
 export function CreditFromPdf({onSaved,onBusy}:{onSaved:(id:string)=>void;onBusy:(busy:boolean)=>void}){
@@ -94,6 +94,9 @@ export function CreditFromPdf({onSaved,onBusy}:{onSaved:(id:string)=>void;onBusy
       setPdf(encoded);setDraft(result.data)
     })
   }
+  const original=draft?.bank_schedule.basis==='ORIGINAL'
+  const balanceDate=draft?.bank_schedule.as_of.split('-').reverse().join('.')
+
   return <form className="f-form" onSubmit={event=>{
     event.preventDefault()
     if(!draft||busy)return
@@ -107,12 +110,19 @@ export function CreditFromPdf({onSaved,onBusy}:{onSaved:(id:string)=>void;onBusy
     {busy&&<p role="status">Обрабатываем график…</p>}
     {error&&<p className="f-message f-error" role="alert">{error}</p>}
     {draft&&<>
+      <div className="credit-import-guidance" role="status">
+        <strong>{original?'Исходный график на дату выдачи':'Актуальный график банка'}</strong>
+        <p>Сверьте суммы с PDF и нажмите «Создать кредит».</p>
+        <p>{original
+          ?'После создания кредита добавьте проведённые досрочки через «Досрочный платёж» на карточке кредита, начиная с самой ранней.'
+          :`Платежи по ${balanceDate} включительно уже учтены в остатке. Досрочки после этой даты изменят прогноз, а более ранние записи сохранятся в истории.`}</p>
+      </div>
       <Field label="Название"><input placeholder="Кредит" maxLength={120} value={name} onChange={event=>setName(event.target.value)}/></Field>
       <dl className="credit-import-summary">
         <dt>Сумма кредита</dt><dd>{money(draft.principal)} ₽</dd>
         <dt>Ставка по графику</dt><dd>{draft.annual_rate>0?`≈ ${money(draft.annual_rate)}% годовых`:'—'}</dd>
-        <dt>Остаток на {draft.bank_schedule.as_of.split('-').reverse().join('.')}</dt><dd>{money(draft.bank_schedule.opening_balance)} ₽</dd>
-        <dt>Ближайший платёж</dt><dd>{money(draft.standard_payment)} ₽</dd>
+        <dt>Остаток на {balanceDate}</dt><dd>{money(draft.bank_schedule.opening_balance)} ₽</dd>
+        <dt>{original?'Ближайший платёж по исходному графику':'Ближайший платёж по графику банка'}</dt><dd>{money(draft.standard_payment)} ₽</dd>
         <dt>Срок по этому графику</dt><dd>{draft.term_months} мес.</dd>
         <dt>Последний платёж</dt><dd>{draft.bank_schedule.rows.at(-1)?.date.split('-').reverse().join('.')}</dd>
       </dl>

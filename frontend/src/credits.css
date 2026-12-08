@@ -135,3 +135,24 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+.credit-import-guidance {
+  padding: 10px 12px;
+  border: 1px solid #DCE7DF;
+  border-radius: 9px;
+  background: #F4F8F5;
+  color: #355546;
+  line-height: 1.45;
+}
+.credit-import-guidance p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.credit-form-hint {
+  margin: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid #E5ECE8;
+  color: #52665B;
+  font-size: 13px;
+  line-height: 1.45;
+}
