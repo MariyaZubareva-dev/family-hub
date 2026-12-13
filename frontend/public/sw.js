@@ -28,11 +28,12 @@ self.addEventListener('push', event => {
     body: typeof payload.body === 'string' ? payload.body : 'Проверьте напоминания в календаре.',
     icon: '/icons/icon-192.png',
     tag: typeof payload.tag === 'string' ? payload.tag : undefined,
-    data: { section: 'calendar' },
+    data: { section: payload.section === 'shopping' ? 'shopping' : 'calendar' },
   }));
 });
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  event.waitUntil(self.clients.openWindow(new URL('/?section=calendar', self.location.origin).href));
+  const section = event.notification.data?.section === 'shopping' ? 'shopping' : 'calendar';
+  event.waitUntil(self.clients.openWindow(new URL('/?section=' + section, self.location.origin).href));
 });

@@ -25,6 +25,7 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
     public array $backoff = [60, 180];
 
     public bool $event = false;
+    public ?array $creation = null;
 
     public function __construct(
         public string $reminderId,
@@ -34,8 +35,10 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
         public int $revision,
         public string $scheduledAt,
         bool $event = false,
+        ?array $creation = null,
     ) {
         $this->event = $event;
+        $this->creation = $creation;
     }
 
     public function uniqueId(): string
@@ -45,6 +48,9 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
 
     private function deliveryKey(): string
     {
+        if ($this->creation) {
+            return 'web-push:created:'.$this->creation['section'].':'.$this->reminderId.':'.$this->subscriptionId;
+        }
         return ($this->event ? 'web-push:event:' : 'web-push:').$this->reminderId.':'.$this->subscriptionId.':'.$this->scheduledAt;
     }
 
@@ -56,7 +62,7 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
 
         $scheduledAt = CarbonImmutable::parse($this->scheduledAt);
         $member = FamilyMember::with('user')->find($this->memberId);
-        if (!$member || !$member->canViewSection('calendar')) {
+        if (!$member || !$member->canViewSection($this->creation['section'] ?? 'calendar')) {
             return;
         }
 
@@ -64,7 +70,14 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        if ($this->event) {
+        if ($this->creation) {
+            if ($member->family_id !== $this->creation['family_id'] || $member->user_id === $this->creation['actor_id']
+                || $scheduledAt->lt(now()->subMinutes(15))) {
+                return;
+            }
+            $title = $this->creation['title'];
+            $body = $this->creation['body'];
+        } elseif ($this->event) {
             $event = Event::find($this->reminderId);
             if (!$event || $event->family_id !== $member->family_id || $event->status !== 'SCHEDULED'
                 || !$event->start_at->equalTo($scheduledAt) || $scheduledAt->lte(now())) {
@@ -100,6 +113,7 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
         $status = $webPush->send($subscription, [
             'title' => $title,
             'body' => $body,
+            'section' => $this->creation['section'] ?? 'calendar',
             'tag' => hash('sha256', $this->deliveryKey()),
         ]);
 

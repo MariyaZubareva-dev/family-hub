@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Notifications\SharedCreationNotifications;
 use App\Models\{Reminder, FamilyMember};
 use Illuminate\Http\{JsonResponse, Request};
 
@@ -43,6 +44,7 @@ class ReminderController extends BaseApiController
         $data['responsible_member_id'] = $ids[0];
         $data['timezone'] = $data['timezone'] ?? $member->family->timezone ?? 'Europe/Moscow';
         $item = Reminder::create([...$data, 'family_id' => $member->family_id, 'created_by' => $member->user_id]);
+        SharedCreationNotifications::send('REMINDER_CREATED', $member->family_id, $item, $item->title);
         return response()->json(['data' => $this->data($item->fresh()->load(['creator', 'responsibleMember.user']), $member)], 201);
     }
 

@@ -149,4 +149,35 @@ class WebPushTest extends TestCase
         $pushJob->handle($push);
         $this->getJson($path)->assertOk()->assertJsonPath('channel', 'PUSH');
     }
+
+    public function test_store_creation_push_names_the_author_and_is_only_sent_to_other_members(): void
+    {
+        $path = '/api/v1/planned-purchases/store-items';
+        $this->withHeader('X-Family-CSRF', 'csrf')->putJson('/api/v1/web-push', $this->subscription)->assertOk();
+        Queue::fake();
+        $this->postJson($path, ['name' => 'Греча'])->assertCreated();
+        Queue::assertNothingPushed();
+
+        $other = User::create(['first_name' => 'Андрей']);
+        $recipient = FamilyMember::create(['family_id' => $this->member->family_id, 'user_id' => $other->id,
+            'role' => 'USER', 'status' => 'ACTIVE']);
+        $hash = hash('sha256', 'other-session');
+        DB::table('browser_sessions')->insert(['token_hash' => $hash, 'user_id' => $other->id,
+            'csrf_hash' => hash('sha256', 'other-csrf'), 'expires_at' => now()->addDay(), 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('web_push_subscriptions')->insert([
+            'id' => (string) \Illuminate\Support\Str::ulid(), 'endpoint' => 'https://web.push.apple.com/other',
+            'endpoint_hash' => hash('sha256', 'https://web.push.apple.com/other'), 'session_hash' => $hash,
+            'p256dh' => str_repeat('a', 87), 'auth' => str_repeat('b', 22), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->postJson($path, ['name' => 'Греча'])->assertCreated();
+        Queue::assertPushed(WebPushReminderJob::class, 1);
+        $job = Queue::pushed(WebPushReminderJob::class)->first();
+        $this->assertSame($recipient->id, $job->memberId);
+        $push = \Mockery::mock(WebPushService::class);
+        $push->shouldReceive('send')->once()->withArgs(fn ($row, $payload) =>
+            $payload['body'] === 'Мария добавляет «Греча» в список «Магазин»' && $payload['section'] === 'shopping'
+        )->andReturn(201);
+        $job->handle($push);
+    }
 }

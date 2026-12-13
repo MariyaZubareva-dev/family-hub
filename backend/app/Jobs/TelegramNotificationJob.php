@@ -61,7 +61,7 @@ class TelegramNotificationJob implements ShouldQueue
             $this->failNotification('ACCESS_REVOKED', 'Recipient no longer has access to this section.');
             return;
         }
-        if (in_array($this->notificationType, ['REMINDER', 'EVENT_REMINDER'], true)
+        if (in_array($this->notificationType, ['REMINDER', 'EVENT_REMINDER', ...\App\Services\Notifications\TelegramNotificationService::SHARED_CREATIONS], true)
             && $member->user?->calendar_notification_channel === 'PUSH') {
             $this->failNotification('CHANNEL_DISABLED', 'Telegram reminders are disabled for this account.');
             return;
@@ -138,9 +138,10 @@ class TelegramNotificationJob implements ShouldQueue
         $base = rtrim((string) config('app.url', env('APP_URL', '')), '/');
         if ($base === '') return null;
         return match ($this->notificationType) {
-            'EVENT_REMINDER', 'EVENT_CHANGED', 'EVENT_CANCELLED', 'REMINDER' => $base . '/?section=calendar',
+            'EVENT_REMINDER', 'EVENT_CHANGED', 'EVENT_CANCELLED', 'REMINDER', 'EVENT_CREATED', 'REMINDER_CREATED' => $base . '/?section=calendar',
             'AI_READY_FOR_REVIEW', 'BUDGET_WARNING' => $base . '/?section=finance',
             'PURCHASE_DUE' => $base . '/?section=lists',
+            'LIST_CREATED', 'LIST_ITEM_CREATED' => $base . '/?section=shopping',
             default => $base,
         };
     }

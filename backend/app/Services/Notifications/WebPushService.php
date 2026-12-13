@@ -54,6 +54,19 @@ class WebPushService
         }
     }
 
+    public static function forSharedCreation(string $itemId, string $familyId, array $memberIds, array $creation): void
+    {
+        if (!self::configured()) {
+            return;
+        }
+
+        foreach (self::subscriptions($familyId)->whereIn('member.id', $memberIds)->get() as $subscription) {
+            WebPushReminderJob::dispatch($itemId, $subscription->id, $subscription->session_hash,
+                $subscription->member_id, 0, now()->toIso8601String(), false, [...$creation, 'family_id' => $familyId])
+                ->onQueue('notifications')->afterCommit();
+        }
+    }
+
     private static function subscriptions(string $familyId): \Illuminate\Database\Query\Builder
     {
         return DB::table('web_push_subscriptions as push')

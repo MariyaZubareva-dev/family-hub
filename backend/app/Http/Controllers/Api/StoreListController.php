@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Notifications\SharedCreationNotifications;
 use App\Models\StoreListItem;
 use App\Services\StoreListService;
 use Illuminate\Http\{Request,JsonResponse};
@@ -20,7 +21,9 @@ class StoreListController extends BaseApiController
     public function store(Request $request): JsonResponse
     {
         $m=$this->membership($request); $data=$this->validateItem($request,true);
-        return response()->json(['data'=>StoreListItem::create([...$data,'family_id'=>$m->family_id,'created_by'=>$m->user_id])->fresh()],201);
+        $item = StoreListItem::create([...$data, 'family_id' => $m->family_id, 'created_by' => $m->user_id]);
+        SharedCreationNotifications::send('LIST_ITEM_CREATED', $m->family_id, $item, $item->name, 'Магазин');
+        return response()->json(['data' => $item->fresh()], 201);
     }
     public function update(Request $request, string $storeItem, StoreListService $service): JsonResponse
     {

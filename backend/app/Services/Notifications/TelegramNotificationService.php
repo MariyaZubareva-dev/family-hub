@@ -22,10 +22,12 @@ class TelegramNotificationService
         'PURCHASE_DUE',
     ];
 
-    public static function notifyEventCreated(Event $event): void
+    public const SHARED_CREATIONS = ['EVENT_CREATED', 'REMINDER_CREATED', 'LIST_CREATED', 'LIST_ITEM_CREATED'];
+
+    public static function notifySharedCreation(\Illuminate\Database\Eloquent\Model $item, FamilyMember $recipient, string $type, string $body): void
     {
-        $time = $event->start_at->copy()->setTimezone($event->timezone ?: 'Europe/Moscow')->format('d.m.Y H:i');
-        self::dispatchForEvent($event, 'EVENT_CHANGED', "➕ Новое событие: " . e($event->title) . "\n{$time} · " . e($event->timezone) . ($event->location ? "\n📍 " . e($event->location) : ''));
+        $key = strtolower($type).":{$item->id}:{$recipient->id}";
+        self::dispatch($recipient->family_id, $recipient->id, $type, $key, e($body), [], now(), $item);
     }
 
     public static function notifyEventChanged(Event $event): void

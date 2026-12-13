@@ -31,8 +31,8 @@ class FamilyMember extends Model
     public static function notificationSection(string $type): ?string
     {
         return match ($type) {
-            'EVENT_REMINDER', 'EVENT_CHANGED', 'EVENT_CANCELLED', 'REMINDER' => 'calendar',
-            'PURCHASE_DUE' => 'shopping',
+            'EVENT_REMINDER', 'EVENT_CHANGED', 'EVENT_CANCELLED', 'REMINDER', 'EVENT_CREATED', 'REMINDER_CREATED' => 'calendar',
+            'PURCHASE_DUE', 'LIST_CREATED', 'LIST_ITEM_CREATED' => 'shopping',
             'AI_READY_FOR_REVIEW', 'BUDGET_WARNING' => 'finance',
             default => null,
         };
