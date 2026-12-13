@@ -39,7 +39,7 @@ test('iPhone PWA enables and disables push using its browser session', async ({p
   })
 
   await page.goto('/?section=calendar')
-  const toggle = page.getByRole('switch', {name: 'Уведомления о напоминаниях'})
+  const toggle = page.getByRole('switch', {name: 'Уведомления о напоминаниях и встречах'})
   await expect(toggle).not.toBeChecked()
   await toggle.click()
   await expect(toggle).toBeChecked()

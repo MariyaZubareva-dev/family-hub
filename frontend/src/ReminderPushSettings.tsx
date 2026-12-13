@@ -93,7 +93,7 @@ export default function ReminderPushSettings() {
   return <section className="card c-push-settings" aria-label="Уведомления на iPhone">
     {device && <button className="c-push-switch" type="button" role="switch" aria-checked={enabled}
       disabled={busy} onClick={() => void change()}>
-      <span>Уведомления о напоминаниях</span>
+      <span>Уведомления о напоминаниях и встречах</span>
       <span className="c-push-switch-track" aria-hidden="true" />
     </button>}
     {message && <p className={error ? 'c-message c-error' : 'c-message'} role={error ? 'alert' : 'status'}>{message}</p>}

@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\WebPushReminderJob;
-use App\Models\{Family, FamilyMember, Reminder, User};
+use App\Models\{Event, Family, FamilyMember, Reminder, User};
 use App\Services\Notifications\WebPushService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\{DB, Hash, Queue};
@@ -52,7 +52,7 @@ class WebPushTest extends TestCase
         $this->withHeader('X-Family-CSRF', 'csrf')->putJson('/api/v1/web-push', $this->subscription)->assertOk();
         $due = now()->startOfSecond();
         $reminder = Reminder::create(['family_id' => $this->member->family_id, 'created_by' => $this->member->user_id,
-            'title' => 'Private title', 'scheduled_at' => $due, 'responsible_member_id' => $this->member->id,
+            'title' => 'Оплатить счёт', 'description' => 'До 18:00', 'scheduled_at' => $due, 'responsible_member_id' => $this->member->id,
             'responsible_member_ids' => [$this->member->id]]);
         $otherUser = User::create(['first_name' => 'Другой участник']);
         $otherMember = FamilyMember::create(['family_id' => $this->member->family_id, 'user_id' => $otherUser->id,
@@ -74,9 +74,37 @@ class WebPushTest extends TestCase
         $webPush = \Mockery::mock(WebPushService::class);
         $webPush->shouldReceive('send')->once()
             ->withArgs(fn ($row, $payload) => $row->endpoint === $this->subscription['endpoint']
-                && !str_contains($payload['body'], 'Private title'))
+                && $payload['title'] === 'Оплатить счёт' && $payload['body'] === 'До 18:00')
             ->andReturn(410);
         $job->handle($webPush);
         $this->assertDatabaseMissing('web_push_subscriptions', ['session_hash' => $this->sessionHash]);
+    }
+
+    public function test_event_push_shows_title_and_remaining_minutes_and_skips_deleted_event(): void
+    {
+        $this->travelTo(now()->startOfMinute());
+        $this->withHeader('X-Family-CSRF', 'csrf')->putJson('/api/v1/web-push', $this->subscription)->assertOk();
+        $start = now()->addMinutes(10);
+        $event = Event::create(['family_id' => $this->member->family_id, 'created_by' => $this->member->user_id,
+            'responsible_member_id' => $this->member->id,
+            'title' => 'Семейная встреча', 'status' => 'SCHEDULED', 'start_at' => $start, 'end_at' => $start->copy()->addHour(), 'timezone' => 'Europe/Moscow']);
+        DB::table('events')->where('id', $event->id)->update(['start_at' => $start->toIso8601String()]);
+
+        Queue::fake();
+        $this->artisan('family:send-event-notifications')->assertSuccessful();
+        Queue::assertPushed(WebPushReminderJob::class, 1);
+        $job = Queue::pushed(WebPushReminderJob::class)->first();
+        $this->assertTrue($job->event);
+        $webPush = \Mockery::mock(WebPushService::class);
+        $webPush->shouldReceive('send')->once()
+            ->withArgs(fn ($row, $payload) => $row->endpoint === $this->subscription['endpoint']
+                && $payload['title'] === 'Семейная встреча' && str_starts_with($payload['body'], 'До начала 10 мин.'))
+            ->andReturn(201);
+        $event->delete();
+        $withoutDelivery = \Mockery::mock(WebPushService::class);
+        $withoutDelivery->shouldNotReceive('send');
+        $job->handle($withoutDelivery);
+        $event->restore();
+        $job->handle($webPush);
     }
 }

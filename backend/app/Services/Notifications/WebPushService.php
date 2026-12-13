@@ -3,6 +3,7 @@
 namespace App\Services\Notifications;
 
 use App\Jobs\WebPushReminderJob;
+use App\Models\Event;
 use App\Models\Reminder;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\Process\Process;
@@ -33,18 +34,34 @@ class WebPushService
         }
 
         $ids = array_filter($reminder->responsible_member_ids ?: [$reminder->responsible_member_id]);
-        $subscriptions = DB::table('web_push_subscriptions as push')
-            ->join('browser_sessions as session', 'session.token_hash', '=', 'push.session_hash')
-            ->join('family_members as member', 'member.user_id', '=', 'session.user_id')
-            ->where('member.family_id', $reminder->family_id)->where('member.status', 'ACTIVE')
-            ->whereIn('member.id', $ids)->where('session.expires_at', '>', now())
-            ->get(['push.id', 'push.session_hash', 'member.id as member_id']);
-
-        foreach ($subscriptions as $subscription) {
+        foreach (self::subscriptions($reminder->family_id)->whereIn('member.id', $ids)->get() as $subscription) {
             WebPushReminderJob::dispatch($reminder->id, $subscription->id, $subscription->session_hash,
                 $subscription->member_id, (int) $reminder->notification_revision, $reminder->scheduled_at->toIso8601String())
                 ->onQueue('notifications')->delay($reminder->scheduled_at)->afterCommit();
         }
+    }
+
+    public static function forEvent(Event $event): void
+    {
+        if (!self::configured()) {
+            return;
+        }
+
+        foreach (self::subscriptions($event->family_id)->get() as $subscription) {
+            WebPushReminderJob::dispatch($event->id, $subscription->id, $subscription->session_hash,
+                $subscription->member_id, 0, $event->start_at->toIso8601String(), true)
+                ->onQueue('notifications')->afterCommit();
+        }
+    }
+
+    private static function subscriptions(string $familyId): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('web_push_subscriptions as push')
+            ->join('browser_sessions as session', 'session.token_hash', '=', 'push.session_hash')
+            ->join('family_members as member', 'member.user_id', '=', 'session.user_id')
+            ->where('member.family_id', $familyId)->where('member.status', 'ACTIVE')
+            ->where('session.expires_at', '>', now())
+            ->select(['push.id', 'push.session_hash', 'member.id as member_id']);
     }
 
     public function send(object $subscription, array $payload): int

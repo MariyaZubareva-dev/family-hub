@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Models\Event;
 use App\Models\FamilyMember;
 use App\Models\Reminder;
 use App\Services\Notifications\WebPushService;
@@ -23,6 +24,8 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
     public int $uniqueFor = 900;
     public array $backoff = [60, 180];
 
+    public bool $event = false;
+
     public function __construct(
         public string $reminderId,
         public string $subscriptionId,
@@ -30,7 +33,10 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
         public string $memberId,
         public int $revision,
         public string $scheduledAt,
-    ) {}
+        bool $event = false,
+    ) {
+        $this->event = $event;
+    }
 
     public function uniqueId(): string
     {
@@ -39,7 +45,7 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
 
     private function deliveryKey(): string
     {
-        return 'web-push:'.$this->reminderId.':'.$this->subscriptionId.':'.$this->scheduledAt;
+        return ($this->event ? 'web-push:event:' : 'web-push:').$this->reminderId.':'.$this->subscriptionId.':'.$this->scheduledAt;
     }
 
     public function handle(WebPushService $webPush): void
@@ -48,14 +54,34 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        $reminder = Reminder::find($this->reminderId);
         $scheduledAt = CarbonImmutable::parse($this->scheduledAt);
         $member = FamilyMember::find($this->memberId);
-        if (!$reminder || !$member || $member->family_id !== $reminder->family_id || !$member->canViewSection('calendar')
-            || $reminder->status !== 'SCHEDULED' || (int) $reminder->notification_revision !== $this->revision
-            || !$reminder->scheduled_at->equalTo($scheduledAt) || $scheduledAt->lt(now()->subMinutes(15))
-            || !in_array($member->id, $reminder->responsible_member_ids ?: [$reminder->responsible_member_id], true)) {
+        if (!$member || !$member->canViewSection('calendar')) {
             return;
+        }
+
+        if ($this->event) {
+            $event = Event::find($this->reminderId);
+            if (!$event || $event->family_id !== $member->family_id || $event->status !== 'SCHEDULED'
+                || !$event->start_at->equalTo($scheduledAt) || $scheduledAt->lte(now())) {
+                return;
+            }
+
+            $minutes = (int) ceil(now()->diffInSeconds($scheduledAt) / 60);
+            $title = $event->title;
+            $time = $scheduledAt->setTimezone($event->timezone ?: 'Europe/Moscow')->format('H:i');
+            $body = "До начала {$minutes} мин. · Начало в {$time}";
+        } else {
+            $reminder = Reminder::find($this->reminderId);
+            if (!$reminder || $member->family_id !== $reminder->family_id || $reminder->status !== 'SCHEDULED'
+                || (int) $reminder->notification_revision !== $this->revision
+                || !$reminder->scheduled_at->equalTo($scheduledAt) || $scheduledAt->lt(now()->subMinutes(15))
+                || !in_array($member->id, $reminder->responsible_member_ids ?: [$reminder->responsible_member_id], true)) {
+                return;
+            }
+
+            $title = $reminder->title;
+            $body = mb_substr(trim($reminder->description ?? ''), 0, 500);
         }
 
         $subscription = DB::table('web_push_subscriptions as push')
@@ -68,8 +94,8 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
         }
 
         $status = $webPush->send($subscription, [
-            'title' => 'Family Hub',
-            'body' => 'Пора проверить напоминание в календаре.',
+            'title' => $title,
+            'body' => $body,
             'tag' => hash('sha256', $this->deliveryKey()),
         ]);
 

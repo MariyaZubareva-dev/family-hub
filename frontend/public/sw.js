@@ -24,7 +24,7 @@ self.addEventListener('fetch', event => {
 self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data?.json() || {}; } catch { /* Show a generic reminder. */ }
-  event.waitUntil(self.registration.showNotification('Family Hub', {
+  event.waitUntil(self.registration.showNotification(typeof payload.title === 'string' ? payload.title : 'Напоминание', {
     body: typeof payload.body === 'string' ? payload.body : 'Проверьте напоминания в календаре.',
     icon: '/icons/icon-192.png',
     tag: typeof payload.tag === 'string' ? payload.tag : undefined,
