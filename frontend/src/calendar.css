@@ -5,6 +5,8 @@
 .calendar-page .section-title h2{font-size:23px;line-height:1.2}
 .calendar-page .card{padding:14px;border-radius:16px;border-color:#E5E9E6;box-shadow:0 2px 8px #1A1E2206;overflow:visible}
 .calendar-page .c-push-settings{padding:4px 14px}
+.calendar-page .c-push-channel{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 0}
+.calendar-page .c-push-channel select{font:inherit;max-width:100%;padding:6px;border:1px solid #dfe7df;border-radius:8px;background:inherit;color:inherit}
 .c-push-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:4px 0;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;font-size:13px;font-weight:600;text-align:left;cursor:pointer}
 .c-push-switch:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
 .c-push-switch-track{position:relative;flex:0 0 42px;height:24px;border-radius:20px;background:#D7DDE1}

@@ -55,8 +55,12 @@ class WebPushReminderJob implements ShouldQueue, ShouldBeUnique
         }
 
         $scheduledAt = CarbonImmutable::parse($this->scheduledAt);
-        $member = FamilyMember::find($this->memberId);
+        $member = FamilyMember::with('user')->find($this->memberId);
         if (!$member || !$member->canViewSection('calendar')) {
+            return;
+        }
+
+        if (filled($member->user?->telegram_user_id) && $member->user->calendar_notification_channel === 'TELEGRAM') {
             return;
         }
 

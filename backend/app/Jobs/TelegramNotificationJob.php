@@ -61,6 +61,11 @@ class TelegramNotificationJob implements ShouldQueue
             $this->failNotification('ACCESS_REVOKED', 'Recipient no longer has access to this section.');
             return;
         }
+        if (in_array($this->notificationType, ['REMINDER', 'EVENT_REMINDER'], true)
+            && $member->user?->calendar_notification_channel === 'PUSH') {
+            $this->failNotification('CHANNEL_DISABLED', 'Telegram reminders are disabled for this account.');
+            return;
+        }
         $chatId = $member?->user?->telegram_user_id;
         if (!$chatId) {
             $this->failNotification('NO_CHAT_ID', 'Recipient has no telegram_user_id');

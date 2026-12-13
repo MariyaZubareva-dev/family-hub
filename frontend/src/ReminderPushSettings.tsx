@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { apiFetch } from './lib/api'
 import { isTelegram } from './lib/browserAuth'
 
+type Channel = 'PUSH' | 'TELEGRAM' | 'BOTH'
+type ChannelPreference = {has_telegram: boolean; channel: Channel}
 type PushConfig = {public_key: string | null; subscribed: boolean}
 type Device = {registration: ServiceWorkerRegistration; subscription: PushSubscription | null; config: PushConfig}
 
@@ -21,6 +23,7 @@ function applicationKey(value: string) {
 }
 
 export default function ReminderPushSettings() {
+  const [preference, setPreference] = useState<ChannelPreference | null>(null)
   const [device, setDevice] = useState<Device | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -45,6 +48,37 @@ export default function ReminderPushSettings() {
     })
     return () => { cancelled = true }
   }, [supported])
+
+  useEffect(() => {
+    let cancelled = false
+    void apiFetch<ChannelPreference>('/calendar-notification-channel').then(value => {
+      if (!cancelled) setPreference(value)
+    }).catch(() => {
+      if (!cancelled) {
+        setError(true)
+        setMessage('Не удалось загрузить доступные каналы уведомлений.')
+      }
+    })
+    return () => { cancelled = true }
+  }, [])
+
+  const saveChannel = async (channel: Channel) => {
+    if (busy) return
+    setBusy(true)
+    setMessage('')
+    setError(false)
+    try {
+      setPreference(await apiFetch<ChannelPreference>('/calendar-notification-channel', {
+        method: 'PATCH',
+        body: JSON.stringify({channel}),
+      }))
+    } catch {
+      setError(true)
+      setMessage('Не удалось сохранить канал уведомлений. Попробуйте ещё раз.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   const enabled = !!(device?.config.subscribed && device.subscription)
   const change = async () => {
@@ -89,9 +123,23 @@ export default function ReminderPushSettings() {
     }
   }
 
-  if (!device && !message) return null
-  return <section className="card c-push-settings" aria-label="Уведомления на iPhone">
-    {device && <button className="c-push-switch" type="button" role="switch" aria-checked={enabled}
+  if (!device && !message && !preference?.has_telegram) return null
+  return <section className="card c-push-settings" aria-label="Уведомления календаря">
+    {preference?.has_telegram && <label className="c-push-channel">
+      <span>Канал уведомлений</span>
+      <select value={preference.channel} disabled={busy} onChange={event => void saveChannel(event.target.value as Channel)}>
+        <option value="PUSH">Только пуш</option>
+        <option value="TELEGRAM">Только Telegram</option>
+        <option value="BOTH">Пуш и Telegram</option>
+      </select>
+    </label>}
+    {preference?.has_telegram && preference.channel !== 'TELEGRAM' && !enabled &&
+      <p className="c-message">{device
+        ? 'Включите пуши на этом iPhone, чтобы получать их здесь.'
+        : 'Для доставки пушей включите их на iPhone в Family Hub с экрана «Домой».'}</p>}
+    {device && preference?.channel === 'TELEGRAM' &&
+      <p className="c-message">Пуши приостановлены выбранным каналом.</p>}
+    {device && preference?.channel !== 'TELEGRAM' && <button className="c-push-switch" type="button" role="switch" aria-checked={enabled}
       disabled={busy} onClick={() => void change()}>
       <span>Уведомления о напоминаниях и встречах</span>
       <span className="c-push-switch-track" aria-hidden="true" />

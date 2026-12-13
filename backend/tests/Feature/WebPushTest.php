@@ -107,4 +107,46 @@ class WebPushTest extends TestCase
         $event->restore();
         $job->handle($webPush);
     }
+
+    public function test_calendar_channel_is_personal_and_applies_to_queued_jobs(): void
+    {
+        $path = '/api/v1/calendar-notification-channel';
+        $this->withHeader('X-Family-CSRF', 'csrf');
+        $this->getJson($path)->assertOk()->assertJsonPath('has_telegram', false);
+        $this->patchJson($path, ['channel' => 'BOTH'])->assertUnprocessable();
+        $this->member->user()->update(['telegram_user_id' => 135790]);
+        $this->getJson($path)->assertOk()->assertJsonPath('channel', 'BOTH');
+        $this->patchJson($path, ['channel' => 'ALL'])->assertUnprocessable();
+        $this->putJson('/api/v1/web-push', $this->subscription)->assertOk();
+
+        $reminder = Reminder::create([
+            'family_id' => $this->member->family_id, 'created_by' => $this->member->user_id,
+            'title' => 'Тест каналов', 'scheduled_at' => now()->addMinute(),
+            'responsible_member_id' => $this->member->id,
+        ])->fresh();
+        $subscriptionId = DB::table('web_push_subscriptions')->where('session_hash', $this->sessionHash)->value('id');
+        $pushJob = new WebPushReminderJob($reminder->id, $subscriptionId, $this->sessionHash,
+            $this->member->id, (int) $reminder->notification_revision, $reminder->scheduled_at->toIso8601String());
+
+        config(['services.telegram.bot_token' => 'test-token']);
+        \Illuminate\Support\Facades\Http::fake(fn () => \Illuminate\Support\Facades\Http::response(['result' => ['message_id' => 42]]));
+        $telegramJob = new \App\Jobs\TelegramNotificationJob('REMINDER', $this->member->family_id, $this->member->id,
+            'test-channel', 'Тест', ['reminder_id' => $reminder->id, 'notification_revision' => (int) $reminder->notification_revision],
+            $reminder->scheduled_at->toIso8601String());
+
+        $this->patchJson($path, ['channel' => 'TELEGRAM'])->assertOk()->assertJsonPath('channel', 'TELEGRAM');
+        $quietPush = \Mockery::mock(WebPushService::class);
+        $quietPush->shouldNotReceive('send');
+        $pushJob->handle($quietPush);
+        $telegramJob->handle();
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+
+        $this->patchJson($path, ['channel' => 'PUSH'])->assertOk()->assertJsonPath('channel', 'PUSH');
+        $telegramJob->handle();
+        \Illuminate\Support\Facades\Http::assertSentCount(1);
+        $push = \Mockery::mock(WebPushService::class);
+        $push->shouldReceive('send')->once()->andReturn(201);
+        $pushJob->handle($push);
+        $this->getJson($path)->assertOk()->assertJsonPath('channel', 'PUSH');
+    }
 }

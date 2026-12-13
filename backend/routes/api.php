@@ -15,6 +15,8 @@ Route::get('/auth/session', [\App\Http\Controllers\Api\BrowserAuthController::cl
 Route::middleware(BrowserOrTelegramAuthenticate::class)->group(function () {
   Route::post('/family/invitation-link/preview', [FamilyController::class, 'previewLink'])->middleware('throttle:20,1');
   Route::post('/realtime/ticket', [\App\Http\Controllers\Api\RealtimeController::class, 'ticket'])->middleware('throttle:30,1');
+  Route::get('/calendar-notification-channel', [\App\Http\Controllers\Api\WebPushController::class, 'channel']);
+  Route::patch('/calendar-notification-channel', [\App\Http\Controllers\Api\WebPushController::class, 'updateChannel']);
   Route::get('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'show']);
   Route::put('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'store'])->middleware('throttle:10,1');
   Route::delete('/web-push', [\App\Http\Controllers\Api\WebPushController::class, 'destroy'])->middleware('throttle:10,1');
