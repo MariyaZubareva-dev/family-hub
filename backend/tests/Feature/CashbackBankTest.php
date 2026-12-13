@@ -104,6 +104,38 @@ class CashbackBankTest extends TestCase
         $this->assertCount(1,$unknown['entries']);$this->assertSame('RUB',$unknown['entries'][0]['reward_unit']);
         $this->assertSame('POINTS',$parser->parseText("Кешбэк баллами\nАптеки 5%")['entries'][0]['reward_unit']);
     }
+    public function test_yandex_pay_reads_category_rows_without_icons_or_promos(): void
+    {
+        $text = <<<'OCR'
+        Выгода в декабре
+        30% кешбэка на AliExpress
+        с Яндекс Пэй. Баллдеем!
+        Кешбэк по категориям
+        © Яндекс Лавка 71 © 3%
+        Крутёж: кешбэк каждый день >
+        Кешбэк при оплате онлайн и на кассе
+        ‹ггч › Все покупки ©1%
+        © Супермаркеты © 3%
+        @ Книги ©& 10%
+        © Одежда и обувь @5%
+        & 8%
+        Больше кешбэка от партнёров
+        Всего можно получить до 10 OOO баллов Плюса в месяц
+        OCR;
+
+        $result = (new CashbackRecognizer())->parseText($text);
+
+        $this->assertSame('Яндекс Банк', $result['bank_name']);
+        $this->assertSame([
+            'Яндекс Лавка' => 3.0,
+            'Все покупки' => 1.0,
+            'Супермаркеты' => 3.0,
+            'Книги' => 10.0,
+            'Одежда и обувь' => 5.0,
+        ], array_column($result['entries'], 'rate', 'category'));
+        $this->assertSame(['POINTS'], array_values(array_unique(array_column($result['entries'], 'reward_unit'))));
+    }
+
     public function test_local_ocr_reads_percentages_from_a_generated_screenshot(): void
     {
         if(!is_executable('/usr/bin/tesseract'))$this->markTestSkipped('Tesseract is checked after OCR tools are installed.');
