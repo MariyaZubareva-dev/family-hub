@@ -101,6 +101,9 @@ class WebPushTest extends TestCase
                 && $payload['title'] === 'Семейная встреча' && str_starts_with($payload['body'], 'До начала 10 мин.'))
             ->andReturn(201);
         $event->delete();
+        $this->assertDatabaseMissing('telegram_notifications', [
+            'notifiable_id' => $event->id, 'notification_type' => 'EVENT_CANCELLED',
+        ]);
         $withoutDelivery = \Mockery::mock(WebPushService::class);
         $withoutDelivery->shouldNotReceive('send');
         $job->handle($withoutDelivery);

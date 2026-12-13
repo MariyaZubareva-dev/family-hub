@@ -86,6 +86,15 @@ class TelegramNotificationJob implements ShouldQueue
             // Use current text when an author edits a reminder already in the queue.
             $fullText = \App\Services\Notifications\TelegramNotificationService::reminderText($reminder);
         }
+        if ($this->notificationType === 'EVENT_REMINDER') {
+            $event = \App\Models\Event::where('family_id', $this->familyId)
+                ->find($this->payload['event_id'] ?? '');
+            if (!$event || $event->status !== 'SCHEDULED' || !$this->scheduledAt
+                || !$event->start_at->equalTo(\Carbon\Carbon::parse($this->scheduledAt))) {
+                $this->failNotification('STALE_EVENT', 'Event was deleted, cancelled or rescheduled.');
+                return;
+            }
+        }
         $deepLink = $this->deepLinkForType();
 
         try {

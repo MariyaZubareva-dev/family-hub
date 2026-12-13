@@ -29,13 +29,4 @@ class EventObserver
             Log::warning('EventObserver updated failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
         }
     }
-
-    public function deleted(Event $event): void
-    {
-        try {
-            TelegramNotificationService::notifyEventCancelled($event);
-        } catch (\Throwable $e) {
-            Log::warning('EventObserver deleted failed', ['event_id' => $event->id, 'error' => $e->getMessage()]);
-        }
-    }
 }
