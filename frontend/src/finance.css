@@ -306,3 +306,20 @@
   overflow-wrap: anywhere;
 }
 .f-receipt-category-option[aria-pressed=true] { color: var(--primary); }
+
+.f-receipt-back-to-top {
+  position: fixed;
+  z-index: 19;
+  right: max(16px, calc((100% - 640px) / 2));
+  bottom: calc(78px + env(safe-area-inset-bottom));
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--primary);
+  border-radius: 22px;
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 2px 8px #183b2e24;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}

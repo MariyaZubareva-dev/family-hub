@@ -185,6 +185,27 @@ test('background finance sync keeps the receipt panel in place', async ({page}) 
   await expect(refresh).toBeEnabled()
 })
 
+test('returning to the top keeps the open receipt', async ({page}) => {
+  const state = await mockFinance(page)
+  const items = Array.from({length: 20}, (_, i) => ({
+    name: `Товар ${i + 1}`, qty: 1, price: 10, category: 'Продукты', category_id: 'e1',
+  }))
+  state.receipts.push({id:'long', file_name:'Длинный чек', can_edit:true, created_at:'2026-10-22',
+    ocr_status:'COMPLETED', review_payload:{date:'2026-10-22', receipt_total:200, items}})
+  await page.setViewportSize({width:393, height:852})
+  await page.goto('/?section=finance')
+  await tab(page, 'Чеки')
+  await page.getByRole('button', {name:/Длинный чек.*Проверьте позиции/}).click()
+  const backToTop = page.getByRole('button', {name:'Наверх', exact:true})
+  await expect(backToTop).toHaveCount(0)
+  await page.getByLabel('Категория позиции 20', {exact:true}).scrollIntoViewIfNeeded()
+  await expect(backToTop).toBeInViewport()
+  await backToTop.click()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
+  await expect(backToTop).toHaveCount(0)
+  await expect(page.getByText('Проверка чека', {exact:true})).toBeVisible()
+})
+
 test('receipt creates and selects expense categories in the list and item editor',async({page})=>{
   const state=await mockFinance(page)
   state.receipts.push({id:'r1',can_edit:true,file_name:'Чек',created_at:'2026-10-22',ocr_status:'COMPLETED',review_payload:{receipt_total:100,total:100,date:'2026-10-22',items:[{name:'Молоко',qty:1,price:100,category:'Продукты',category_id:'e1'}]}})
