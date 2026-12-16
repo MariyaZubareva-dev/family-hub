@@ -167,7 +167,33 @@ test('receipt creates and selects expense categories in the list and item editor
   await page.getByRole('button',{name:/Чек.*Проверьте позиции/}).click()
   await page.getByLabel('Категория позиции 1',{exact:true}).selectOption('__new__')
   let category=page.getByRole('dialog',{name:'Категория расхода',exact:true})
-  await category.getByLabel('Название',{exact:true}).fill('Здоровье')
+  const categoryName = category.getByLabel('Название', {exact:true})
+  const saveCategory = category.getByRole('button', {name:'Создать категорию', exact:true})
+  await expect(categoryName).toBeFocused()
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    // Simulate the visual viewport shrinking and panning while layout stays fixed.
+    Object.defineProperties(viewport, {
+      height: {configurable: true, value: 260},
+      offsetTop: {configurable: true, value: 20},
+    })
+    viewport.dispatchEvent(new Event('resize'))
+    viewport.dispatchEvent(new Event('scroll'))
+  })
+  const keyboardTop = 280
+  for (const control of [categoryName, saveCategory]) {
+    const bounds = (await control.boundingBox())!
+    expect(bounds.y).toBeGreaterThanOrEqual(20)
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(keyboardTop)
+  }
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Reflect.deleteProperty(viewport, 'height')
+    Reflect.deleteProperty(viewport, 'offsetTop')
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  await expect(category).toHaveCSS('bottom', '0px')
+  await categoryName.fill('Здоровье')
   await category.getByRole('button',{name:'Создать категорию',exact:true}).click()
   await expect(category).toHaveCount(0)
   await expect(page.getByLabel('Категория позиции 1',{exact:true})).toHaveValue(state.categories.find(c=>c.name==='Здоровье')!.id)

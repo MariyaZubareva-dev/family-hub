@@ -74,7 +74,7 @@ function ActionSymbol({title}:{title:string}) {
   const paths:Record<string,string>={calendar:'M4 5h14v14H4V5Z M8 3v4 M14 3v4 M4 9h14 M8 12h2 M12 15h2',reminder:'M5 15h12l-2-3V8a4 4 0 0 0-8 0v4l-2 3Z M9 18h4',shopping:'M4 7h14v12H4V7Z M8 7V5a3 3 0 0 1 6 0v2',income:'M16 5 6 15 M6 6v9h9',expense:'M5 16 15 6 M6 6h9v9',category:'M3 4h7l8 8-6 6-9-9V4Z M7 7h.01',credit:'M3 5h16v12H3V5Z M3 9h16 M6 13h4',budget:'M3 6h15v12H3V6Z M3 6V4h12 M14 10h6v5h-6v-5Z',receipt:'M5 3h12v16l-3-2-3 2-3-2-3 2V3Z M8 7h6 M8 11h6',delete:'M4 6h14 M8 6V3h6v3 M6 6l1 13h8l1-13 M10 9v7 M13 9v7'}
   return <span className={`f-action-symbol f-action-symbol-${kind}`} aria-hidden="true"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={paths[kind]}/></svg></span>
 }
-export function Modal({title,onClose,busy,children}:{title:string;onClose:()=>void;busy?:boolean;children:ReactNode}) {
+export function Modal({title,onClose,busy,fitVisualViewport,children}:{title:string;onClose:()=>void;busy?:boolean;fitVisualViewport?:boolean;children:ReactNode}) {
   const ref=useRef<HTMLDialogElement>(null), id=useId()
   useEffect(()=>{
     const d=ref.current!,previousFocus=document.activeElement as HTMLElement|null
@@ -82,6 +82,28 @@ export function Modal({title,onClose,busy,children}:{title:string;onClose:()=>vo
     d.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled),textarea:not(:disabled),select:not(:disabled)')?.focus({preventScroll:true})
     return()=>{d.close();window.requestAnimationFrame(()=>{if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true})})}
   },[])
+  useLayoutEffect(() => {
+    const dialog = ref.current
+    const viewport = window.visualViewport
+    if (!fitVisualViewport || !dialog || !viewport) return
+
+    const resizeDialog = () => {
+      // The iOS keyboard shrinks the visual viewport while the fixed sheet
+      // is still positioned relative to the layout viewport.
+      const bottom = Math.max(0, document.documentElement.clientHeight - viewport.offsetTop - viewport.height)
+      const obscured = viewport.scale === 1 && bottom > 1
+      dialog.style.bottom = obscured ? `${bottom}px` : ''
+      dialog.style.maxHeight = obscured ? `max(0px, ${viewport.height - 12}px)` : ''
+    }
+
+    resizeDialog()
+    viewport.addEventListener('resize', resizeDialog)
+    viewport.addEventListener('scroll', resizeDialog)
+    return () => {
+      viewport.removeEventListener('resize', resizeDialog)
+      viewport.removeEventListener('scroll', resizeDialog)
+    }
+  }, [fitVisualViewport])
   return <dialog className="finance-dialog" ref={ref} aria-label={title} onCancel={e=>{e.preventDefault();e.stopPropagation();if(!busy)onClose()}} onClick={e=>{if(e.target===e.currentTarget&&!busy)onClose()}}><section><div className="f-head"><div className="f-dialog-identity"><ActionSymbol title={title}/><h2 id={id}>{title}</h2></div><button type="button" className="f-icon" onClick={onClose} disabled={busy} aria-label="Закрыть">×</button></div>{children}</section></dialog>
 }
 function Message({text,error=false}:{text:string;error?:boolean}) { return text?<div className={error?'f-message f-error':'f-message'} role={error?'alert':'status'}>{text}</div>:null }
@@ -100,7 +122,7 @@ function CategorySelect({categories,type='EXPENSE',admin,value,onSelect,onCreate
     try{const j=await request('/finance/categories','POST',{name:name.trim(),transaction_type:type});onCreated(j.data);onSelect(j.data);setCreating(false)}catch(e){setError(errorText(e))}finally{setSaving(false)}
   }
   return <><select aria-label={label||'Категория'} required={required} disabled={disabled} value={value} onChange={e=>{if(e.target.value==='__new__'){setName('');setError('');setCreating(true)}else{const c=categories.find(c=>c.id===e.target.value);if(c)onSelect(c)}}}>{admin&&<option value="__new__">＋ Добавить новую категорию</option>}<option value="" disabled>Выберите категорию</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-    {creating&&createPortal(<Modal title={type==='INCOME'?'Категория дохода':'Категория расхода'} onClose={()=>setCreating(false)} busy={saving}><form className="f-form" onSubmit={create}><div className="f-form-fields"><Field label="Название"><input required maxLength={80} placeholder="Введите название" value={name} onChange={e=>setName(e.target.value)} autoFocus/></Field></div><Message text={error} error/><button className="button primary" disabled={saving||!name.trim()}>{saving?'Сохраняем…':'Создать категорию'}</button></form></Modal>,document.body)}
+    {creating&&createPortal(<Modal fitVisualViewport title={type==='INCOME'?'Категория дохода':'Категория расхода'} onClose={()=>setCreating(false)} busy={saving}><form className="f-form" onSubmit={create}><div className="f-form-fields"><Field label="Название"><input required maxLength={80} placeholder="Введите название" value={name} onChange={e=>setName(e.target.value)} autoFocus/></Field></div><Message text={error} error/><button className="button primary" disabled={saving||!name.trim()}>{saving?'Сохраняем…':'Создать категорию'}</button></form></Modal>,document.body)}
   </>
 }
 
