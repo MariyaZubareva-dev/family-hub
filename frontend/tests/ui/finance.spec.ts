@@ -28,7 +28,7 @@ async function mockFinance(page:Page) {
     }else if(path.startsWith('/credit-prepayments/')){
       const p=credits.flatMap(c=>c.prepayments).find(p=>path.endsWith('/'+p.id));Object.assign(p,body);data=p
     }else if(path==='/finance/receipts'){
-      if(method==='POST')receipts.push({id:'r1',can_edit:true,file_name:body.file_name,created_at:'2026-10-20',ocr_status:'COMPLETED',review_payload:{merchant:'Магазин',date:'2026-10-20',total:100,items:[{name:'Молоко',qty:1,price:100,category:'Продукты',category_id:'e1'}]}})
+      if(method==='POST')receipts.push({id:'r1',can_edit:true,file_name:body.file_name,created_at:'2026-12-16',ocr_status:'COMPLETED',review_payload:{merchant:'Магазин',date:'2026-10-20',total:100,items:[{name:'Молоко',qty:1,price:100,category:'Продукты',category_id:'e1'}]}})
       data=method==='POST'?receipts.at(-1):receipts
     }else if(path.startsWith('/finance/receipts/')){
       const r=receipts.find(r=>path.includes('/'+r.id));data=r
@@ -325,9 +325,9 @@ test('photo review, draft edits and confirmation save actual expenses',async({pa
   await page.getByRole('button',{name:'Готово',exact:true}).click()
   await page.getByRole('button',{name:'Подтвердить расходы'}).click()
   await expect(page.getByText('Чек подтверждён. Добавлены расходы на 200 ₽.',{exact:true})).toBeVisible()
-  expect(state.transactions).toHaveLength(1);expect(state.transactions[0].amount).toBe(200)
+  expect(state.transactions).toHaveLength(1);expect(state.transactions[0]).toMatchObject({amount:200,occurred_on:'2026-10-20'})
   expect(state.requests.find(r=>r.path==='/finance/receipts')?.body.image_data).toBe('data:image/png;base64,'+image.toString('base64'))
-  await page.reload();await tab(page,'Чеки');await expect(page.getByText(/Расходы сохранены/)).toBeVisible()
+  await page.reload();await tab(page,'Чеки');await expect(page.getByText('20.10.2026 · Расходы сохранены')).toBeVisible()
 })
 
 test('credit, historical prepayment and its purpose persist after reload',async({page})=>{

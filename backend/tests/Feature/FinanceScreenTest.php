@@ -95,14 +95,25 @@ class FinanceScreenTest extends TestCase
 
     public function test_receipt_confirmation_creates_expenses_once(): void
     {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-16 12:00:00'));
         $this->categories(); $id = $this->upload();
         $payload = ['date'=>'2026-10-20','receipt_total'=>199.8,'total'=>199.8,'items'=>[['name'=>'Молоко','qty'=>2,'price'=>99.9,'category'=>'Покупки']]];
+        $confirmation = $payload;
+        unset($confirmation['date']);
+        $this->patchJson("/api/v1/finance/receipts/$id", [...$payload, 'date'=>null])->assertOk();
+        $this->postJson("/api/v1/finance/receipts/$id/confirm", $confirmation)
+            ->assertUnprocessable()->assertJsonPath('message','Укажите дату покупки с чека перед подтверждением.');
+        $this->assertDatabaseCount('finance_transactions',0);
         $this->patchJson("/api/v1/finance/receipts/$id", $payload)->assertOk();
-        $this->postJson("/api/v1/finance/receipts/$id/confirm", $payload)->assertCreated()->assertJsonPath('data.created_count',1)->assertJsonPath('data.total_amount',199.8);
+        $this->postJson("/api/v1/finance/receipts/$id/confirm", $confirmation)->assertCreated()->assertJsonPath('data.created_count',1)->assertJsonPath('data.total_amount',199.8);
         $this->postJson("/api/v1/finance/receipts/$id/confirm", $payload)->assertConflict();
         $this->patchJson("/api/v1/finance/receipts/$id", $payload)->assertConflict();
         $this->assertDatabaseCount('finance_transactions',1);
-        $this->assertDatabaseHas('finance_transactions',['receipt_id'=>$id,'amount'=>199.8,'type'=>'EXPENSE']);
+        $this->assertDatabaseHas('finance_transactions',['receipt_id'=>$id,'amount'=>199.8,'type'=>'EXPENSE','occurred_on'=>'2026-10-20']);
+        $this->getJson('/api/v1/finance/analytics?period=month&year=2026&month=10')
+            ->assertOk()->assertJsonPath('data.total_expense',199.8)
+            ->assertJsonPath('data.trend.3.expense',199.8)
+            ->assertJsonPath('data.trend.5.expense',0);
     }
 
     public function test_receipt_rejects_invalid_totals_and_cross_user_edits(): void

@@ -377,7 +377,7 @@ class FinanceCoreController extends FinanceBaseController
             'receipt_total'=>$receiptTotal,
             'merchant'=>$d['merchant']??null,
             'total'=>isset($d['total'])?(float)$d['total']:null,
-            'date'=>$d['date']??null,
+            'date'=>array_key_exists('date', $d) ? $d['date'] : ($previous['date'] ?? null),
             'currency'=>$d['currency']??'RUB',
             'items'=> $d['items'] ?? null,
         ];
@@ -429,10 +429,15 @@ class FinanceCoreController extends FinanceBaseController
 
         ]);
 
-        $date = $d['date'] ?? Carbon::now()->format('Y-m-d');
         $computedTotal = round(collect($d['items'])->sum(fn($i) => round($i['qty'] * $i['price'], 2)), 2);
         abort_if(isset($d['total']) && abs($computedTotal - (float)$d['total']) > 0.02, 422, 'Итог не совпадает с суммой позиций. Проверьте количество и цены.');
         $previous = $row->review_payload ? json_decode($row->review_payload, true) : [];
+        $date = $d['date'] ?? $previous['date'] ?? null;
+        if (!$date && isset($qr['t'], $qr['s'])) {
+            $date = app(\App\Services\Finance\FiscalQr::class)->payload($qr)['date'];
+        }
+        abort_if(validator(['date' => $date], ['date' => 'required|date'])->fails(), 422, 'Укажите дату покупки с чека перед подтверждением.');
+        $date = Carbon::parse($date)->toDateString();
         $receiptTotal = array_key_exists('receipt_total', $d) ? $d['receipt_total'] : ($previous['receipt_total'] ?? $previous['total'] ?? null);
         abort_unless($receiptTotal !== null && (float)$receiptTotal > 0, 422, 'Укажите итог на чеке перед подтверждением.');
         abort_if(abs($computedTotal - (float)$receiptTotal) > 0.02, 422, 'Сумма позиций не совпадает с итогом на чеке. Проверьте данные перед подтверждением.');
