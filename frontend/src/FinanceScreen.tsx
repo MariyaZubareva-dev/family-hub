@@ -164,7 +164,7 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
     <div className="f-segment" aria-label="Область финансов"><button aria-pressed={scope==='family'} onClick={()=>setScope('family')}>Семейные</button><button aria-pressed={scope==='personal'} onClick={()=>setScope('personal')}>Мои</button></div>
     {scope==='family'&&<div className="f-tabs" role="tablist" aria-label="Разделы финансов">{tabs.map(([key,label])=><button role="tab" id={`finance-tab-${key}`} aria-selected={tab===key} aria-controls={`finance-panel-${key}`} key={key} onClick={()=>{setTab(key);setError('');setNotice('')}}>{label}</button>)}</div>}
     <Message text={error} error/><Message text={notice}/>
-    {loading&&<p className="f-loading" role="status">Обновляем данные…</p>}
+    {loading&&!analytics&&<p className="f-loading" role="status">Обновляем данные…</p>}
     {scope==='personal'&&<PersonalFinanceScreen categories={categories} admin={admin} onCategoryCreated={rememberCategory} onChanged={()=>void refresh()}/> }
     {scope==='family'&&<div role="tabpanel" id={`finance-panel-${tab}`} aria-labelledby={`finance-tab-${tab}`} className="f-stack">
     {(tab==='overview'||tab==='budget')&&<section className="card f-current-cash"><h3>Доступно на общие расходы</h3><strong className="f-savings-total">{analytics?.available_cash!=null?money(analytics.available_cash):'—'}</strong><p className="muted">По внесённым операциям за всё время, без денег в копилках. Будущие платежи ещё не вычтены.</p></section>}

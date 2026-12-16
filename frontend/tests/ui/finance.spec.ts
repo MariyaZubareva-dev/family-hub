@@ -160,6 +160,31 @@ test('category error and Escape preserve the parent transaction and its selected
   expect(state.transactions).toHaveLength(0)
 })
 
+test('background finance sync keeps the receipt panel in place', async ({page}) => {
+  await mockFinance(page)
+  await page.goto('/?section=finance')
+  await tab(page, 'Чеки')
+  const refresh = page.getByRole('button', {name:'Обновить финансы'})
+  const panel = page.getByRole('tabpanel', {name:'Чеки'})
+  await expect(refresh).toBeEnabled()
+  const before = await panel.boundingBox()
+  let finishRefresh = () => {}
+  const pending = new Promise<void>(resolve => { finishRefresh = resolve })
+  await page.route('**/api/v1/finance/analytics?*', async route => {
+    await pending
+    await route.fallback()
+  })
+  try {
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('family-hub:realtime-change', {detail:'finance'})))
+    await expect(refresh).toBeDisabled()
+    await expect(page.getByText('Обновляем данные…')).toHaveCount(0)
+    expect((await panel.boundingBox())?.y).toBe(before?.y)
+  } finally {
+    finishRefresh()
+  }
+  await expect(refresh).toBeEnabled()
+})
+
 test('receipt creates and selects expense categories in the list and item editor',async({page})=>{
   const state=await mockFinance(page)
   state.receipts.push({id:'r1',can_edit:true,file_name:'Чек',created_at:'2026-10-22',ocr_status:'COMPLETED',review_payload:{receipt_total:100,total:100,date:'2026-10-22',items:[{name:'Молоко',qty:1,price:100,category:'Продукты',category_id:'e1'}]}})
