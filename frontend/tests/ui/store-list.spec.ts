@@ -111,3 +111,39 @@ test('the family socket refreshes the store list and waits for an open editor',a
   await editor.getByRole('button',{name:'Закрыть',exact:true}).click()
   await expect(page.getByRole('checkbox',{name:'Куплено: Молоко',exact:true})).toBeVisible({timeout:2000})
 })
+
+test('store editor follows the keyboard and keeps the focused field visible', async ({page}) => {
+  await page.setViewportSize({width:393, height:852})
+  await mockStore(page)
+  await page.goto('/?section=lists')
+  await page.getByRole('button', {name:'＋ Добавить', exact:true}).click()
+  const dialog = page.getByRole('dialog', {name:'Добавить товар', exact:true})
+  const name = dialog.getByLabel('Название', {exact:true})
+  const note = dialog.getByLabel('Заметка')
+  await expect(name).toBeFocused()
+
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Object.defineProperties(viewport, {
+      height: {configurable:true, value:150},
+      offsetTop: {configurable:true, value:20},
+    })
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  const expectAboveKeyboard = async (field: typeof name) => {
+    const box = (await field.boundingBox())!
+    expect(box.y).toBeGreaterThanOrEqual(20)
+    expect(box.y + box.height).toBeLessThanOrEqual(170)
+  }
+  await expectAboveKeyboard(name)
+  await note.focus()
+  await expectAboveKeyboard(note)
+
+  await page.evaluate(() => {
+    const viewport = window.visualViewport!
+    Reflect.deleteProperty(viewport, 'height')
+    Reflect.deleteProperty(viewport, 'offsetTop')
+    viewport.dispatchEvent(new Event('resize'))
+  })
+  await expect(dialog).toHaveCSS('bottom', '0px')
+})
