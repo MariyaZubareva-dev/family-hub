@@ -94,7 +94,7 @@ for(const source of ['camera','gallery'])test(`home ${source} photo uploads once
   await expect(picker).toHaveCount(0)
   await expect(page.getByRole('tab',{name:'Чеки',exact:true})).toHaveAttribute('aria-selected','true')
   await expect(page.getByText('Молоко',{exact:true})).toBeVisible()
-  await expect(page.getByLabel('Категория позиции 1')).toHaveValue('c0')
+  await expect(page.getByLabel('Категория позиции 1')).toHaveText('Продукты')
   await page.screenshot({path:'test-results/home-receipt-review.png',fullPage:true})
   expect(state.requests.filter(x=>x.path==='/finance/receipts'&&x.method==='POST')).toHaveLength(1)
   await page.getByRole('button',{name:'Подтвердить расходы',exact:true}).click()

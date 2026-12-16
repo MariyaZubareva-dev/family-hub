@@ -74,12 +74,12 @@ function ActionSymbol({title}:{title:string}) {
   const paths:Record<string,string>={calendar:'M4 5h14v14H4V5Z M8 3v4 M14 3v4 M4 9h14 M8 12h2 M12 15h2',reminder:'M5 15h12l-2-3V8a4 4 0 0 0-8 0v4l-2 3Z M9 18h4',shopping:'M4 7h14v12H4V7Z M8 7V5a3 3 0 0 1 6 0v2',income:'M16 5 6 15 M6 6v9h9',expense:'M5 16 15 6 M6 6h9v9',category:'M3 4h7l8 8-6 6-9-9V4Z M7 7h.01',credit:'M3 5h16v12H3V5Z M3 9h16 M6 13h4',budget:'M3 6h15v12H3V6Z M3 6V4h12 M14 10h6v5h-6v-5Z',receipt:'M5 3h12v16l-3-2-3 2-3-2-3 2V3Z M8 7h6 M8 11h6',delete:'M4 6h14 M8 6V3h6v3 M6 6l1 13h8l1-13 M10 9v7 M13 9v7'}
   return <span className={`f-action-symbol f-action-symbol-${kind}`} aria-hidden="true"><svg viewBox="0 0 22 22" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d={paths[kind]}/></svg></span>
 }
-export function Modal({title,onClose,busy,fitVisualViewport,children}:{title:string;onClose:()=>void;busy?:boolean;fitVisualViewport?:boolean;children:ReactNode}) {
+export function Modal({title,onClose,busy,fitVisualViewport,focusFields=true,children}:{title:string;onClose:()=>void;busy?:boolean;fitVisualViewport?:boolean;focusFields?:boolean;children:ReactNode}) {
   const ref=useRef<HTMLDialogElement>(null), id=useId()
   useEffect(()=>{
     const d=ref.current!,previousFocus=document.activeElement as HTMLElement|null
     d.showModal()
-    d.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled),textarea:not(:disabled),select:not(:disabled)')?.focus({preventScroll:true})
+    if(focusFields)d.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled),textarea:not(:disabled),select:not(:disabled)')?.focus({preventScroll:true})
     return()=>{d.close();window.requestAnimationFrame(()=>{if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true})})}
   },[])
   useLayoutEffect(() => {
@@ -111,7 +111,7 @@ function Empty({children}:{children:ReactNode}) { return <p className="f-empty">
 function Head({title,children}:{title:string;children?:ReactNode}) {return <div className="f-head"><h3>{title}</h3>{children}</div>}
 export function Field({label,children}:{label:string;children:ReactNode}) {return <label className="f-field"><span>{label}</span>{children}</label>}
 
-function CategorySelect({categories,type='EXPENSE',admin,value,onSelect,onCreated,required,disabled,label}:{categories:Category[];type?:Kind;admin:boolean;value:string;onSelect:(category:Category)=>void;onCreated:(category:Category)=>void;required?:boolean;disabled?:boolean;label?:string}) {
+function CategorySelect({categories,type='EXPENSE',admin,value,onSelect,onCreated,required,disabled,label,receiptItem}:{categories:Category[];type?:Kind;admin:boolean;value:string;onSelect:(category:Category)=>void;onCreated:(category:Category)=>void;required?:boolean;disabled?:boolean;label?:string;receiptItem?:string}) {
   const [creating,setCreating]=useState(false),[name,setName]=useState(''),[error,setError]=useState(''),[saving,setSaving]=useState(false)
   const create=async(e:FormEvent)=>{
     // A portal keeps this form outside the transaction/budget form in the DOM;
@@ -119,10 +119,46 @@ function CategorySelect({categories,type='EXPENSE',admin,value,onSelect,onCreate
     e.preventDefault();e.stopPropagation();if(saving)return
     if(!name.trim()){setError('Введите название категории.');return}
     setSaving(true);setError('')
-    try{const j=await request('/finance/categories','POST',{name:name.trim(),transaction_type:type});onCreated(j.data);onSelect(j.data);setCreating(false)}catch(e){setError(errorText(e))}finally{setSaving(false)}
+    try{const j=await request('/finance/categories','POST',{name:name.trim(),transaction_type:type});onCreated(j.data);onSelect(j.data);setCreating(false);setPicking(false)}catch(e){setError(errorText(e))}finally{setSaving(false)}
   }
-  return <><select aria-label={label||'Категория'} required={required} disabled={disabled} value={value} onChange={e=>{if(e.target.value==='__new__'){setName('');setError('');setCreating(true)}else{const c=categories.find(c=>c.id===e.target.value);if(c)onSelect(c)}}}>{admin&&<option value="__new__">＋ Добавить новую категорию</option>}<option value="" disabled>Выберите категорию</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
-    {creating&&createPortal(<Modal fitVisualViewport title={type==='INCOME'?'Категория дохода':'Категория расхода'} onClose={()=>setCreating(false)} busy={saving}><form className="f-form" onSubmit={create}><div className="f-form-fields"><Field label="Название"><input required maxLength={80} placeholder="Введите название" value={name} onChange={e=>setName(e.target.value)} autoFocus/></Field></div><Message text={error} error/><button className="button primary" disabled={saving||!name.trim()}>{saving?'Сохраняем…':'Создать категорию'}</button></form></Modal>,document.body)}
+  const [picking,setPicking]=useState(false),[search,setSearch]=useState('')
+  const startCreating=(initialName='')=>{setName(initialName);setError('');setCreating(true)}
+  const close=()=>{setCreating(false);setPicking(false)}
+  const categoryTitle=type==='INCOME'?'Категория дохода':'Категория расхода'
+  const creationForm=<form className="f-form" onSubmit={create}><div className="f-form-fields"><Field label="Название"><input required maxLength={80} placeholder="Введите название" value={name} onChange={e=>setName(e.target.value)} autoFocus/></Field></div><Message text={error} error/><button className="button primary" disabled={saving||!name.trim()}>{saving?'Сохраняем…':'Создать категорию'}</button></form>
+
+  if(receiptItem!==undefined){
+    const normalize=(text:string)=>text.toLocaleLowerCase('ru').replaceAll('ё','е')
+    const terms=normalize(search).match(/[\p{L}\p{N}]+/gu)||[]
+    const matches=categories.filter(category=>{
+      const words=normalize(category.name).match(/[\p{L}\p{N}]+/gu)||[]
+      return terms.every(term=>words.some(word=>word.startsWith(term)))
+    })
+    return <>
+      <button type="button" className="f-receipt-category-button" aria-label={label||'Категория'} aria-haspopup="dialog" aria-expanded={picking||creating} disabled={disabled} onClick={e=>{
+        e.currentTarget.focus({preventScroll:true})
+        setSearch('');setPicking(true)
+      }}>{categories.find(c=>c.id===value)?.name||'Выберите категорию'}</button>
+      {(picking||creating)&&createPortal(
+        <Modal fitVisualViewport focusFields={creating} title={creating?categoryTitle:'Категория позиции'} onClose={close} busy={saving}>
+          {creating?creationForm:<div className="f-receipt-category-picker">
+            <p>{receiptItem||'Без названия'}</p>
+            <div className="f-receipt-category-search">
+              <input type="search" aria-label="Найти категорию" placeholder="Найти категорию" value={search} onChange={e=>setSearch(e.target.value)} />
+              {search&&<button type="button" className="f-icon" aria-label="Очистить поиск" onClick={()=>setSearch('')}>×</button>}
+            </div>
+            {matches.length===0&&<p role="status">Категории не найдены</p>}
+            {matches.map(category=><button key={category.id} type="button" className="f-receipt-category-option" aria-pressed={category.id===value} onClick={()=>{onSelect(category);close()}}>
+              {category.name}<span aria-hidden="true">{category.id===value?'✓':'›'}</span>
+            </button>)}
+            {admin&&(!search.trim()||matches.length===0)&&<button type="button" className="button secondary" onClick={()=>startCreating(search.trim().slice(0,80))}>Создать категорию</button>}
+          </div>}
+        </Modal>,document.body)}
+    </>
+  }
+
+  return <><select aria-label={label||'Категория'} required={required} disabled={disabled} value={value} onChange={e=>{if(e.target.value==='__new__'){startCreating()}else{const c=categories.find(c=>c.id===e.target.value);if(c)onSelect(c)}}}>{admin&&<option value="__new__">＋ Добавить новую категорию</option>}<option value="" disabled>Выберите категорию</option>{categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select>
+    {creating&&createPortal(<Modal fitVisualViewport title={categoryTitle} onClose={close} busy={saving}>{creationForm}</Modal>,document.body)}
   </>
 }
 
@@ -291,7 +327,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       <div className="f-receipt-meta"><div className="f-copy"><strong>{merchant||'Чек'} · {dateLabel(date)}</strong></div>{!confirmed&&<button className="f-icon" disabled={busy} aria-label="Изменить данные чека" onClick={()=>{setDirty(true);setEditMeta(true)}}>✎</button>}</div>
       {!items.length&&!multipleReceipts&&!ocrFailureMessage&&receipt.qr_state!=='WAITING'&&receipt.qr_state!=='UNSUPPORTED'&&<Message text="Фото сохранено, но позиции не удалось прочитать. Загрузите чёткое фото одного чека целиком или добавьте товары вручную."/>}
       <div className="f-receipt-lines">{items.map((it,index)=><div className="f-receipt-line" key={index}>
-        <span className="f-line-index">{index+1}</span><div className="f-copy"><strong title={it.name}>{it.name||'Без названия'}</strong><small>{it.qty>0?it.qty:'?'} × {money(it.price)}{it.needs_review&&<span className="danger"> · Проверьте цифры</span>}</small>{confirmed?<small>Категория: {it.category}</small>:<label className="f-line-category"><span>Категория</span><CategorySelect categories={categories} admin={admin} label={`Категория позиции ${index+1}`} value={it.category_id||''} disabled={busy} onSelect={c=>update(index,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></label>}</div><div className="f-line-end"><b>{money(Math.round(it.qty*it.price*100)/100)}</b>{!confirmed&&<button className="f-icon" aria-label={`Изменить позицию ${index+1}`} disabled={busy} onClick={()=>setEditIndex(index)}>✎</button>}</div>
+        <span className="f-line-index">{index+1}</span><div className="f-copy"><strong title={it.name}>{it.name||'Без названия'}</strong><small>{it.qty>0?it.qty:'?'} × {money(it.price)}{it.needs_review&&<span className="danger"> · Проверьте цифры</span>}</small>{confirmed?<small>Категория: {it.category}</small>:<div className="f-line-category"><span>Категория</span><CategorySelect receiptItem={it.name} categories={categories} admin={admin} label={`Категория позиции ${index+1}`} value={it.category_id||''} disabled={busy} onSelect={c=>update(index,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div>}</div><div className="f-line-end"><b>{money(Math.round(it.qty*it.price*100)/100)}</b>{!confirmed&&<button className="f-icon" aria-label={`Изменить позицию ${index+1}`} disabled={busy} onClick={()=>setEditIndex(index)}>✎</button>}</div>
       </div>)}</div>
       {!confirmed&&items.length>0&&<ReceiptRegularMatches key={receipt.id} items={items} date={date} disabled={busy||metadataNeedsReview}/>}
       {!confirmed&&items.some(i=>i.category_needs_review)&&<div className="f-row"><small>Есть позиции без точного подбора категории.</small><Help label="Как проверить категории чека" text="Проверьте категории товаров: при неоднозначном названии оставлена общая категория или пустое поле. Выберите подходящую из списка. Подтверждённый выбор будет учтён для такого же товара в следующих чеках семьи."/></div>}
@@ -302,7 +338,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   </section>
   <section className="card"><Head title="История чеков"/>{list.length?list.map(r=><div key={r.id} className="f-row f-receipt-history"><button className="f-history f-history-open" disabled={busy} onClick={()=>void open(r.id)}><div className="f-copy"><strong>{r.review_payload?.merchant||r.file_name||'Чек'}</strong><small>{dateLabel(r.created_at)} · {status(r)}</small></div><span>›</span></button>{canDelete(r)&&<button className="f-icon danger" aria-label={`Удалить черновик ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}</div>):<Empty>Загруженных чеков пока нет.</Empty>}</section>
   {deleting&&<Modal title="Удалить черновик?" onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>Фото и распознанные позиции этого черновика будут удалены.</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':'Удалить черновик'}</button></div></div></Modal>}
-  {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><Field label="Категория"><CategorySelect categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></Field></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
+  {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><div className="f-field f-receipt-editor-category"><span>Категория</span><CategorySelect receiptItem={editItem.name} categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
   {editMeta&&<Modal title="Данные чека" onClose={()=>setEditMeta(false)}><div className="f-form"><div className="f-form-fields"><Field label="Магазин"><input maxLength={255} value={merchant} onChange={e=>setMerchant(e.target.value)}/></Field><Field label="Дата покупки"><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div><button className="button primary" onClick={()=>{if(metadataReason==='DATE_UNCERTAIN')setMetadataReviewed(true);setEditMeta(false)}}>Готово</button></div></Modal>}
   </div>
 }
