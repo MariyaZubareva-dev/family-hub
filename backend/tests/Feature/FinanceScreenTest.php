@@ -167,17 +167,26 @@ class FinanceScreenTest extends TestCase
         $this->assertDatabaseCount('finance_transactions', 0);
     }
 
-    public function test_author_can_delete_own_draft_but_not_a_confirmed_receipt(): void
+    public function test_author_can_delete_own_receipt_and_only_its_expenses(): void
     {
         $this->actingAs($this->member);
         $id = $this->upload();
         $this->deleteJson("/api/v1/finance/receipts/$id")->assertNoContent();
-        $this->actingAs($this->admin);
         $id = $this->upload();
         $this->postJson("/api/v1/finance/receipts/$id/confirm", ['date'=>'2026-10-20','total'=>99.9,'items'=>[['name'=>'Молоко','qty'=>1,'price'=>99.9,'category'=>'Покупки']]])->assertCreated();
-        $this->deleteJson("/api/v1/finance/receipts/$id")->assertConflict();
-        $this->getJson("/api/v1/finance/receipts/$id")->assertOk();
-        $this->assertDatabaseCount('finance_transactions', 1);
+        $unrelated = (string) \Illuminate\Support\Str::ulid();
+        DB::table('finance_transactions')->insert([
+            'id' => $unrelated, 'family_id' => $this->family->id, 'type' => 'EXPENSE',
+            'amount' => 99.9, 'category' => 'Покупки', 'description' => 'Молоко',
+            'occurred_on' => '2026-10-20', 'created_by' => $this->member->id,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->deleteJson("/api/v1/finance/receipts/$id")->assertNoContent();
+        $this->getJson("/api/v1/finance/receipts/$id")->assertNotFound();
+        $this->getJson('/api/v1/finance/receipts')->assertOk()->assertJsonCount(0, 'data');
+        $this->assertDatabaseMissing('finance_transactions', ['receipt_id' => $id]);
+        $this->assertDatabaseHas('finance_transactions', ['id' => $unrelated]);
+        $this->getJson('/api/v1/finance/analytics')->assertOk()->assertJsonPath('data.total_expense', 99.9);
     }
 
     public function test_late_recognition_cannot_restore_a_deleted_draft(): void

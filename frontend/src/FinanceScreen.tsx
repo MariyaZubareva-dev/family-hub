@@ -285,6 +285,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const receiptStart = useRef<HTMLElement>(null)
   const [openedFromHistory, setOpenedFromHistory] = useState(false)
   const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
+  const [historyOrder, setHistoryOrder] = useState<Record<'purchase' | 'added', 'newest' | 'oldest'>>({purchase: 'newest', added: 'newest'})
   const [showBackToTop, setShowBackToTop] = useState(false)
   useEffect(() => {
     const update = () => setShowBackToTop(window.scrollY > 240)
@@ -303,8 +304,15 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const [list,setList]=useState<any[]>([]),[receipt,setReceipt]=useState<any>(null),[items,setItems]=useState<Item[]>([])
   const [receiptTotal,setReceiptTotal]=useState(''),[editIndex,setEditIndex]=useState<number|null>(null),[editMeta,setEditMeta]=useState(false),[deleting,setDeleting]=useState<any>(null)
   const [merchant,setMerchant]=useState(''),[date,setDate]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
-  const refresh=async()=>{try{const j=await request('/finance/receipts');setList(j.data||[])}catch(e){setError(errorText(e))}}
-  useRealtimeRefresh('finance',refresh,busy||!!receipt)
+  const refresh=async()=>{
+    try{
+      const j=await request('/finance/receipts')
+      const rows=j.data||[]
+      setList(rows)
+      setReceipt((current:any)=>current?.ocr_status==='CONFIRMED'&&!rows.some((row:any)=>row.id===current.id)?null:current)
+    }catch(e){setError(errorText(e))}
+  }
+  useRealtimeRefresh('finance',refresh,busy||!!deleting||!!receipt&&receipt.ocr_status!=='CONFIRMED')
   useEffect(()=>{void refresh()},[])
   const select=(r:any)=>{
     setDirty(false)
@@ -358,14 +366,33 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
   const retry=async()=>{if(busy)return;setBusy(true);setError('');try{select((await request(`/finance/receipts/${receipt.id}/retry`,'POST',{})).data);await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
-  const remove=async()=>{if(busy||!deleting)return;setBusy(true);setError('');try{await request(`/finance/receipts/${deleting.id}`,'DELETE');if(receipt?.id===deleting.id){setReceipt(null);setItems([])}setDeleting(null);await refresh();setNotice('Черновик чека удалён.')}catch(e){setError(errorText(e));setDeleting(null)}finally{setBusy(false)}}
+  const remove=async()=>{
+    if(busy||!deleting)return
+    setBusy(true);setError('');setNotice('')
+    try{
+      await request(`/finance/receipts/${deleting.id}`,'DELETE')
+      if(receipt?.id===deleting.id){setReceipt(null);setItems([])}
+      setList(rows=>rows.filter(row=>row.id!==deleting.id))
+      setDeleting(null)
+      if(deleting.ocr_status==='CONFIRMED')onSaved('Чек и расходы по нему удалены.')
+      else setNotice('Черновик чека удалён.')
+      await refresh()
+    }catch(e){setError(errorText(e));setDeleting(null)}finally{setBusy(false)}
+  }
   const addedTime = (r: {created_at: string}) => Date.parse(r.created_at) || 0
   const purchaseDay = (r: {review_payload?: {date?: string}}) => r.review_payload?.date?.slice(0, 10) || ''
   const history = [...list].sort((a, b) => {
-    const byPurchase = purchaseDay(b).localeCompare(purchaseDay(a))
-    return (historySort === 'purchase' ? byPurchase : 0) || addedTime(b) - addedTime(a)
+    const direction = historyOrder[historySort] === 'newest' ? -1 : 1
+    if(historySort==='purchase'){
+      const aDay = purchaseDay(a)
+      const bDay = purchaseDay(b)
+      if(Boolean(aDay)!==Boolean(bDay))return aDay ? -1 : 1
+      if(aDay!==bDay)return direction * aDay.localeCompare(bDay)
+    }
+    return direction * (addedTime(a) - addedTime(b))
   })
-  const canDelete=(r:any)=>r.can_edit!==false&&r.ocr_status!=='CONFIRMED'
+  const canDelete=(r:any)=>r.can_edit===true
+  const deletingSaved = deleting?.ocr_status === 'CONFIRMED'
   const status=(r:any)=>r.ocr_status==='CONFIRMED'?'Расходы сохранены':r.ocr_status==='AWAITING_DATA'?'Ожидаем данные чека':r.ocr_status==='COMPLETED'?'Проверьте позиции':'Нужна проверка'
   const qrMessage=receipt?.qr_state==='WAITING'?'QR-код прочитан. Ожидаем электронный чек с позициями. Запрос повторится автоматически.':receipt?.qr_state==='READY'?'Получены позиции электронного чека. Проверьте категории и подтвердите расходы.':receipt?.qr_state==='NOT_CONFIGURED'?(items.length
     ? 'QR-код прочитан: сумма и дата взяты из него. Проверьте позиции по чеку.'
@@ -410,6 +437,10 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
         <button type="button" aria-pressed={historySort==='purchase'} onClick={()=>setHistorySort('purchase')}>По дате покупки</button>
         <button type="button" aria-pressed={historySort==='added'} onClick={()=>setHistorySort('added')}>По дате добавления</button>
       </div>
+      <div className="f-segment" role="group" aria-label="Порядок чеков">
+        <button type="button" aria-pressed={historyOrder[historySort]==='newest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'newest'}))}>От новых к старым</button>
+        <button type="button" aria-pressed={historyOrder[historySort]==='oldest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'oldest'}))}>От старых к новым</button>
+      </div>
       {history.map(r=>{
         const opened = receipt?.id === r.id
         const expanded = opened && inlineReceipt
@@ -425,7 +456,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
             </div>
             <span aria-hidden="true">{expanded?'⌄':'›'}</span>
           </button>
-          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить черновик ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
+          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить ${r.ocr_status==='CONFIRMED'?'чек':'черновик'} ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
         </div>
         {expanded&&<section id={panelId} className="f-receipt-history-details" aria-label="Детали чека">
           <Head title="Проверка чека"><button type="button" className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button></Head>
@@ -437,7 +468,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     </>:<Empty>Загруженных чеков пока нет.</Empty>}
   </section>
   {showBackToTop&&<button type="button" className="f-receipt-back-to-top" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>}
-  {deleting&&<Modal title="Удалить черновик?" onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>Фото и распознанные позиции этого черновика будут удалены.</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':'Удалить черновик'}</button></div></div></Modal>}
+  {deleting&&<Modal title={deletingSaved?'Удалить сохранённый чек?':'Удалить черновик?'} onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>{deletingSaved?'Чек, его позиции и созданные по нему расходы будут удалены без восстановления.':'Фото и распознанные позиции этого черновика будут удалены.'}</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':deletingSaved?'Удалить чек':'Удалить черновик'}</button></div></div></Modal>}
   {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><div className="f-field f-receipt-editor-category"><span>Категория</span><CategorySelect receiptItem={editItem.name} categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
   {editMeta&&<Modal title="Данные чека" onClose={()=>setEditMeta(false)}><div className="f-form"><div className="f-form-fields"><Field label="Магазин"><input maxLength={255} value={merchant} onChange={e=>setMerchant(e.target.value)}/></Field><Field label="Дата покупки"><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div><button className="button primary" onClick={()=>{if(metadataReason==='DATE_UNCERTAIN')setMetadataReviewed(true);setEditMeta(false)}}>Готово</button></div></Modal>}
   </div>

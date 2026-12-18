@@ -451,8 +451,8 @@ class FinanceCoreController extends FinanceBaseController
             if ($exists && $status==='CONFIRMED') abort(409, 'Чек уже подтверждён');
         }
 
-        $createdIds = [];
-        DB::transaction(function() use ($d, $date, $m, $receipt, &$createdIds, $row) {
+        [$row, $transactions] = DB::transaction(function () use ($d, $date, $m, $receipt) {
+            $createdIds = [];
             $locked = DB::table('receipts')->where('id', $receipt)->whereNull('deleted_at')->lockForUpdate()->first();
             abort_unless($locked, 404, 'Чек удалён или недоступен.');
             abort_if($locked->ocr_status === 'CONFIRMED', 409, 'Чек уже подтверждён.');
@@ -495,10 +495,13 @@ class FinanceCoreController extends FinanceBaseController
             // Do NOT set expense_id (FK to expenses table) — link via finance_transactions.receipt_id instead
             // Clear heavy image_data after 30 days? For now keep but optionally truncate preview — we keep it, but frontend should not refetch huge
             DB::table('receipts')->where('id',$receipt)->update($update);
+            $saved = DB::table('receipts')->where('id', $receipt)->first();
+            $transactions = DB::table('finance_transactions')->whereIn('id', $createdIds)->get()
+                ->map(fn ($transaction) => array_merge((array)$transaction, ['amount' => (float)$transaction->amount]));
+
+            return [$saved, $transactions];
         });
 
-        $transactions = DB::table('finance_transactions')->whereIn('id',$createdIds)->get()->map(fn($x)=>array_merge((array)$x,['amount'=>(float)$x->amount]));
-        $row = DB::table('receipts')->where('id',$receipt)->first();
         $arr=(array)$row;
         $arr['can_edit'] = $m->role === 'ADMIN' || $row->uploaded_by === $m->user_id;
         unset($arr['image_data']);
@@ -518,12 +521,18 @@ class FinanceCoreController extends FinanceBaseController
         $m = $this->viewMembership($request);
         DB::transaction(function () use ($m, $receipt) {
             $row = DB::table('receipts')->where('id', $receipt)->where('family_id', $m->family_id)->whereNull('deleted_at')->lockForUpdate()->first();
-            abort_unless($row, 404, 'Черновик уже удалён или недоступен.');
-            abort_unless($m->role === 'ADMIN' || $row->uploaded_by === $m->user_id, 403, 'Удалить черновик может его автор или администратор семьи.');
-            abort_if($row->ocr_status === 'CONFIRMED', 409, 'Чек уже подтверждён. Расходы по нему сохранены.');
+            abort_unless($row, 404, 'Чек уже удалён или недоступен.');
+            abort_unless($m->role === 'ADMIN' || $row->uploaded_by === $m->user_id, 403, 'Удалить чек может его автор или администратор семьи.');
+
+            DB::table('finance_transactions')
+                ->where('family_id', $m->family_id)
+                ->where('receipt_id', $row->id)
+                ->where('type', 'EXPENSE')
+                ->delete();
             DB::table('receipts')->where('id', $receipt)->update([
                 'deleted_at' => now(), 'updated_at' => now(), 'image_data' => null,
                 'ocr_text' => null, 'review_payload' => null, 'ai_result' => null,
+                'qr_data' => null, 'qr_fingerprint' => null, 'qr_next_attempt_at' => null,
             ]);
         });
         return response()->json([], 204);
