@@ -286,18 +286,11 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const [openedFromHistory, setOpenedFromHistory] = useState(false)
   const [oldestFirst, setOldestFirst] = useState(false)
   const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
-  const [showBackToTop, setShowBackToTop] = useState(false)
-  useEffect(() => {
-    const update = () => setShowBackToTop(window.scrollY > 240)
-    update()
-    window.addEventListener('scroll', update, {passive:true})
-    return () => window.removeEventListener('scroll', update)
-  }, [])
-
   const backToTop = () => {
     receiptStart.current?.focus({preventScroll:true})
     window.scrollTo({top:0, behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
   }
+  const backToTopButton = <button type="button" className="f-receipt-back-to-top" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>
   const [dirty,setDirty]=useState(false)
   const [metadataReviewed,setMetadataReviewed]=useState(false)
   const reviewStatusId=useId()
@@ -415,8 +408,9 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       {!confirmed&&includedItems.length>0&&<ReceiptRegularMatches key={receipt.id} items={includedItems} date={date} disabled={busy||!date||metadataNeedsReview}/>}
       {!confirmed&&items.some(i=>i.category_needs_review)&&<div className="f-row"><small>Есть позиции без точного подбора категории.</small><Help label="Как проверить категории чека" text="Проверьте категории товаров: при неоднозначном названии оставлена общая категория или пустое поле. Выберите подходящую из списка. Подтверждённый выбор будет учтён для такого же товара в следующих чеках семьи."/></div>}
       {!confirmed&&<div className="f-receipt-tools"><button className="button ghost" disabled={busy} onClick={()=>{setItems(rows=>[...rows,{name:'',qty:1,price:0,category:categories.find(c=>c.name==='Покупки')?.name||categories[0]?.name||'Покупки',category_id:categories.find(c=>c.name==='Покупки')?.id||categories[0]?.id}]);setEditIndex(items.length)}}>＋ Позиция</button><button className="button ghost" disabled={busy} onClick={()=>void retry()}>{busy?'Распознаём…':'Распознать ещё раз'}</button></div>}
-      <div className="f-receipt-total"><div><span>Итого по позициям</span><b>{receipt.qr_state==='WAITING'&&!items.length?'—':money(total)}</b></div>{excludedCount>0&&<div><span>К учёту · исключено позиций: {excludedCount}</span><b>{money(accountedTotal)}</b></div>}{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?(includedItems.length?'Расходы по чеку сохранены.':'Чек сохранён без новых расходов.'):confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
-      {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':includedItems.length?'Подтвердить расходы':'Сохранить без расходов'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
+      <div className="f-receipt-total"><div><span>{excludedCount ? 'Итого к учёту' : 'Итого по позициям'}</span><b>{items.length?money(accountedTotal):'—'}</b></div>{excludedCount>0&&<div><span>Исключено позиций: {excludedCount}</span>{confirmed&&<small>Итог на чеке: {money(expected ?? total)}</small>}</div>}{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?(includedItems.length?'Расходы по чеку сохранены.':'Чек сохранён без новых расходов.'):confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
+      {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':items.length&&!includedItems.length?'Сохранить без расходов':'Подтвердить расходы'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
+    {backToTopButton}
   </div>
   return <div className="f-stack f-receipts"><section className="card" ref={receiptStart} tabIndex={-1}><Head title={topReceipt?'Проверка чека':'Чеки'}><div className="f-actions"><Help text="По фискальному QR получаем электронный чек. Линейный штрихкод магазина его не заменяет: такой чек читается по тексту на фото. Снимайте один чек целиком, сверху, не закрывая товары и итог. Расходы создаются после проверки позиций. Для исправления нажмите на карандаш у товара; сумма позиций должна совпасть с итогом чека."/>{topReceipt&&<button className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button>}</div></Head>
     {!topReceipt&&<div className="f-receipt-upload">{[{label:'Сфотографировать чек',camera:true},{label:'Выбрать из галереи',camera:false}].map(({label,camera})=><label key={label} className={`button ${camera?'primary':'secondary'} f-upload ${busy?'f-disabled':''}`}>{busy?'Обрабатываем…':label}<input aria-label={camera?'Сфотографировать чек':'Фото чека'} type="file" accept="image/jpeg,image/png,image/webp" capture={camera?'environment':undefined} disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f)}}/></label>)}</div>}
@@ -436,6 +430,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       </div>
       {history.map(r=>{
         const opened = receipt?.id === r.id
+        const amount = receiptHistoryAmount(r.review_payload)
         const expanded = opened && inlineReceipt
         const panelId = `receipt-review-${r.id}`
         const day = purchaseDay(r)
@@ -447,9 +442,12 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
               <small>{historyDate} · {status(r)}</small>
               {opened&&<small className="f-receipt-open-label">Открыт</small>}
             </div>
+            {amount!==null&&<b className="f-receipt-history-amount">{money(amount)}</b>}
             <span aria-hidden="true">{expanded?'⌄':'›'}</span>
           </button>
-          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить ${r.ocr_status==='CONFIRMED'?'чек':'черновик'} ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
+          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить ${r.ocr_status==='CONFIRMED'?'чек':'черновик'} ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>
+            {r.ocr_status==='CONFIRMED' ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg> : '⌫'}
+          </button>}
         </div>
         {expanded&&<section id={panelId} className="f-receipt-history-details" aria-label="Детали чека">
           <Head title="Проверка чека"><button type="button" className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button></Head>
@@ -460,12 +458,23 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       })}
     </>:<Empty>Загруженных чеков пока нет.</Empty>}
   </section>
-  {showBackToTop&&<button type="button" className="f-receipt-back-to-top" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>}
+  {!receipt&&history.length>0&&backToTopButton}
   {deleting&&<Modal title={deletingConfirmed?'Удалить подтверждённый чек?':'Удалить черновик?'} onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>{deletingConfirmed?'Чек и связанные с ним расходы будут удалены. Суммы в бюджете и графиках пересчитаются.':'Фото и распознанные позиции этого черновика будут удалены.'}</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':deletingConfirmed?'Удалить чек и расходы':'Удалить черновик'}</button></div></div></Modal>}
   {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><div className="f-field f-receipt-editor-category"><span>Категория</span><CategorySelect receiptItem={editItem.name} categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
   {editMeta&&<Modal title="Данные чека" onClose={()=>setEditMeta(false)}><div className="f-form"><div className="f-form-fields"><Field label="Магазин"><input maxLength={255} value={merchant} onChange={e=>setMerchant(e.target.value)}/></Field><Field label="Дата покупки"><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div><button className="button primary" onClick={()=>{if(metadataReason==='DATE_UNCERTAIN')setMetadataReviewed(true);setEditMeta(false)}}>Готово</button></div></Modal>}
   </div>
 }
+function receiptHistoryAmount(payload?: {receipt_total?:number|string|null;total?:number|string|null;items?:Item[]}) {
+  if (!payload) return null
+  const items = payload.items || []
+  if (items.some(item => item.excluded_duplicate)) {
+    return items.reduce((sum, item) => item.excluded_duplicate ? sum : sum + Math.round(item.qty * item.price * 100), 0) / 100
+  }
+  const total = payload.receipt_total ?? payload.total
+  if (total != null && total !== '' && Number.isFinite(Number(total))) return Number(total)
+  return items.length ? items.reduce((sum, item) => sum + Math.round(item.qty * item.price * 100), 0) / 100 : null
+}
+
 function possibleReceiptDuplicates(
   history: {id:string;ocr_status:string;review_payload?:{merchant?:string;date?:string;items?:Item[]}}[],
   receiptId: string, merchant: string, date: string, items: Item[],

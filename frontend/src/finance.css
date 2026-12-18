@@ -308,10 +308,9 @@
 .f-receipt-category-option[aria-pressed=true] { color: var(--primary); }
 
 .f-receipt-back-to-top {
-  position: fixed;
-  z-index: 19;
-  right: max(16px, calc((100% - 640px) / 2));
-  bottom: calc(78px + env(safe-area-inset-bottom));
+  display: block;
+  width: fit-content;
+  margin: 8px 0 0 auto;
   min-height: 44px;
   padding: 8px 14px;
   border: 1px solid var(--primary);
@@ -347,3 +346,5 @@
   background: #fff5df;
   color: #794705;
 }
+
+.f-receipt-history-amount { white-space: nowrap; flex-shrink: 0; }
