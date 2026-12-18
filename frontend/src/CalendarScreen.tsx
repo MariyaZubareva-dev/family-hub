@@ -26,6 +26,7 @@ export default function CalendarScreen({initialKind,onActionConsumed}:{initialKi
   const [events,setEvents]=useState<Entry[]>([]),[reminders,setReminders]=useState<Entry[]>([]),[members,setMembers]=useState<Member[]>([])
   const [timezone,setTimezone]=useState(DEFAULT_TIMEZONE),[expanded,setExpanded]=useState(false),[filter,setFilter]=useState<'ALL'|Kind>('ALL')
   const initialized=useRef(false)
+  const [hasLoaded,setHasLoaded]=useState(false)
   const [month,setMonth]=useState(()=>{const p=zoneParts(new Date());return new Date(p.year,p.month-1,1)}),[selectedDay,setSelectedDay]=useState('')
   const [kind,setKind]=useState<Kind>('EVENT'),[show,setShow]=useState(false),[saving,setSaving]=useState(false),[loading,setLoading]=useState(true)
   const [title,setTitle]=useState(''),[description,setDescription]=useState(''),[responsible,setResponsible]=useState<string[]>([]),[when,setWhen]=useState('')
@@ -38,8 +39,8 @@ export default function CalendarScreen({initialKind,onActionConsumed}:{initialKi
     return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',updateClock)}
   },[])
   const refresh=async()=>{
-    setLoading(true);setError('')
-    try{const [e,r,f]=await Promise.all([request('/events'),request('/reminders'),request('/family')]);setEvents(e.data||[]);setReminders(r.data||[]);setMembers(f.data?.members||[]);const zone=f.data?.timezone||DEFAULT_TIMEZONE;setTimezone(zone);if(!initialized.current){const p=zoneParts(new Date(),zone);setMonth(new Date(p.year,p.month-1,1));initialized.current=true}setResponsible(current=>current.length?current:[f.data?.current_member_id||f.data?.members?.[0]?.id].filter(Boolean))}
+    setLoading(true)
+    try{const [e,r,f]=await Promise.all([request('/events'),request('/reminders'),request('/family')]);setEvents(e.data||[]);setReminders(r.data||[]);setMembers(f.data?.members||[]);const zone=f.data?.timezone||DEFAULT_TIMEZONE;setTimezone(zone);if(!initialized.current){const p=zoneParts(new Date(),zone);setMonth(new Date(p.year,p.month-1,1));initialized.current=true}setResponsible(current=>current.length?current:[f.data?.current_member_id||f.data?.members?.[0]?.id].filter(Boolean));setError('');setHasLoaded(true)}
     catch(e){setError(errorText(e))}finally{setLoading(false)}
   }
   useRealtimeRefresh('calendar',refresh,loading||saving||actionBusy||show||!!deleting)
@@ -148,8 +149,8 @@ export default function CalendarScreen({initialKind,onActionConsumed}:{initialKi
     <div className="c-filters" role="tablist" aria-label="Виды планов">{([['ALL','Все'],['EVENT','Встречи'],['REMINDER','Напоминания']] as const).map(([value,label])=><button key={value} role="tab" aria-selected={filter===value} onClick={()=>setFilter(value)}>{label} <small>{dayRows.filter(x=>value==='ALL'||x.kind===value).length}</small></button>)}</div>
     <section className="card c-agenda" aria-label="События и напоминания">
       <div className="c-head"><h3>{selectedDay?'Планы на '+dateText(new Date(selectedDay+'T12:00:00')):'Планы на месяц'} <span className="c-count">{shown.length}</span></h3><Help label="О календаре" text={'Время календаря: '+timezoneLabel(timezone)+'. Меняется в разделе «Семья». Встреча создаётся на один час. Выберите день или тип плана.'}/></div>
-      {loading&&<p className="c-empty" role="status">Загружаем планы…</p>}
-      {!loading&&!error&&!shown.length&&<p className="c-empty">{selectedDay?'На этот день планов пока нет.':'В этом месяце планов пока нет.'}</p>}
+      {loading&&!hasLoaded&&<p className="c-empty" role="status">Загружаем планы…</p>}
+      {hasLoaded&&!error&&!shown.length&&<p className="c-empty">{selectedDay?'На этот день планов пока нет.':'В этом месяце планов пока нет.'}</p>}
       {shown.map(renderEntry)}
       {pastEvents.length>0&&<details className="c-completed"><summary>Прошедшие встречи · {pastEvents.length}</summary>{pastEvents.map(renderEntry)}</details>}
       {completed.length>0&&<details className="c-completed"><summary>Выполнено · {completed.length}</summary>{completed.map(renderEntry)}</details>}

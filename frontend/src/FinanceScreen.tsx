@@ -518,6 +518,7 @@ function ReceiptRegularMatches({items,date,disabled}:{items:Item[];date:string;d
 function Credits({admin}:{admin:boolean}) {
   const [credits,setCredits]=useState<any[]>([]),[selected,setSelected]=useState(''),[adding,setAdding]=useState(false),[editCredit,setEditCredit]=useState(false)
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const [hasLoaded,setHasLoaded]=useState(false)
   const [deleting,setDeleting]=useState<{id:string;name:string}|null>(null)
   const [removing,setRemoving]=useState(false),[removeError,setRemoveError]=useState('')
   const remove=async()=>{
@@ -530,12 +531,12 @@ function Credits({admin}:{admin:boolean}) {
       await refresh()
     }catch(e){setRemoveError(errorText(e))}finally{setRemoving(false)}
   }
-  const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[])}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+  const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[]);setHasLoaded(true);setError('')}catch(e){setError(errorText(e))}finally{setLoading(false)}}
   useRealtimeRefresh('finance',refresh,loading||adding||editCredit||!!deleting)
   useEffect(()=>{void refresh()},[])
   const credit=credits.find(c=>c.id===selected)||credits[0]
   return <div className="f-stack credits-screen"><Message text={error} error/><Message text={notice}/><section className="card"><Head title="Кредиты">{admin?<><button className="button secondary" onClick={()=>setAdding(true)}>＋ Добавить</button>{credit&&<button className="credit-icon-button" aria-label="Изменить условия кредита" onClick={()=>setEditCredit(true)}><CreditActionIcon kind="edit"/></button>}</>:<Help text="Кредиты и досрочные платежи добавляет администратор семьи."/>}</Head>
-    {loading&&!credits.length?<Empty>Загружаем кредиты…</Empty>:credits.length?<div className="f-credit-list">{credits.map(c=><button key={c.id} className="f-credit" aria-pressed={credit?.id===c.id} onClick={()=>{setSelected(c.id);setError('');setNotice('')}}><span className="credit-identity"><strong>{c.name||'Кредит'}</strong><small>{c.type==='INSTALLMENT'?'Рассрочка':'Кредит'}{Number(c.annual_rate)>0?' · '+Number(c.annual_rate)+'%':''} · {c.term_months} мес.</small></span></button>)}</div>:<Empty>Кредиты и рассрочки пока не добавлены.</Empty>}
+    {loading&&!hasLoaded?<Empty>Загружаем кредиты…</Empty>:credits.length?<div className="f-credit-list">{credits.map(c=><button key={c.id} className="f-credit" aria-pressed={credit?.id===c.id} onClick={()=>{setSelected(c.id);setError('');setNotice('')}}><span className="credit-identity"><strong>{c.name||'Кредит'}</strong><small>{c.type==='INSTALLMENT'?'Рассрочка':'Кредит'}{Number(c.annual_rate)>0?' · '+Number(c.annual_rate)+'%':''} · {c.term_months} мес.</small></span></button>)}</div>:<Empty>Кредиты и рассрочки пока не добавлены.</Empty>}
 
   </section>
 
@@ -566,16 +567,32 @@ function AddCredit({onClose,onSaved,existing}:{onClose:()=>void;onSaved:(id:stri
 }
 function Budget({categories,admin,onCategoryCreated,onSaved,income,expense}:{categories:Category[];admin:boolean;onCategoryCreated:(c:Category)=>void;onSaved:(s:string)=>void;periodControl:ReactNode;income:number;expense:number}) {
   const [month,setMonth]=useState(today().slice(0,7)),[budget,setBudget]=useState<any>(null),[limit,setLimit]=useState(''),[limits,setLimits]=useState<Record<string,string>>({})
-  const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false)
-  const load=async()=>{setLoaded(false);setError('');try{const [year,m]=month.split('-');const j=await request(`/finance/budgets/${year}/${Number(m)}`),b=j.data?.budget;setBudget(b);setLimit(b?.total_limit!=null?String(b.total_limit):'');setLimits(Object.fromEntries((b?.categories||[]).map((c:any)=>[c.category_id,String(c.limit_amount)])))}catch(e){setError(errorText(e))}finally{setLoaded(true)}}
+  const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loadedMonth,setLoadedMonth]=useState('')
+  const requestId=useRef(0)
+  const load=async()=>{
+    const version=++requestId.current
+    try{
+      const [year,m]=month.split('-')
+      const j=await request(`/finance/budgets/${year}/${Number(m)}`)
+      if(version!==requestId.current)return
+      const next=j.data?.budget
+      setBudget(next)
+      setLimit(next?.total_limit!=null?String(next.total_limit):'')
+      setLimits(Object.fromEntries((next?.categories||[]).map((c:any)=>[c.category_id,String(c.limit_amount)])))
+      setError('')
+      setLoadedMonth(month)
+    }catch(e){
+      if(version===requestId.current)setError(errorText(e))
+    }
+  }
   useRealtimeRefresh('finance',load,busy||editing)
-  useEffect(()=>{void load()},[month])
+  useEffect(()=>{void load();return()=>{requestId.current++}},[month])
   const save=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{await request('/finance/budgets/save','POST',{year:Number(month.slice(0,4)),month:Number(month.slice(5,7)),total_limit:Number(limit),categories:Object.entries(limits).filter(([,value])=>value!=='').map(([category_id,value])=>({category_id,limit_amount:Number(value)}))});setEditing(false);await load();onSaved('Лимиты бюджета сохранены.')}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   const hasLimit=!!budget?.id||Number(budget?.total_limit)>0
   const selectedCategories=categories.filter(c=>Object.hasOwn(limits,c.id))
   const availableCategories=categories.filter(c=>!Object.hasOwn(limits,c.id))
   const closeEditor=()=>{setEditing(false);void load()}
-  return <div className="f-stack f-budget"><section className="card"><Head title="Бюджет на месяц"><Help text="Лимиты задаются здесь. Доходы, расходы и чеки вносятся в соответствующих вкладках. Общий лимит и лимиты категорий настраивает администратор."/></Head><div className="f-budget-month"><Field label="Месяц"><input type="month" required value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setEditing(false)}}}/></Field></div><Message text={editing?'':error} error/>{!loaded?<Empty>Загружаем бюджет…</Empty>:<><div className="f-metrics f-budget-summary"><div><small>Общий лимит</small><strong>{hasLimit?money(budget.total_limit):'Не задан'}</strong></div><div><small>Потрачено</small><strong>{money(budget?.spent_amount)}</strong></div><div><small>Осталось</small><strong className={hasLimit?(budget.available_amount<0?'danger':'f-positive'):''}>{hasLimit?money(budget.available_amount):'—'}</strong></div></div>{admin&&<button className="button secondary" onClick={()=>{setError('');setEditing(true)}}>Настроить лимиты</button>}
+  return <div className="f-stack f-budget"><section className="card"><Head title="Бюджет на месяц"><Help text="Лимиты задаются здесь. Доходы, расходы и чеки вносятся в соответствующих вкладках. Общий лимит и лимиты категорий настраивает администратор."/></Head><div className="f-budget-month"><Field label="Месяц"><input type="month" required value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setEditing(false)}}}/></Field></div><Message text={editing?'':error} error/>{loadedMonth!==month?(error?null:<Empty>Загружаем бюджет…</Empty>):<><div className="f-metrics f-budget-summary"><div><small>Общий лимит</small><strong>{hasLimit?money(budget.total_limit):'Не задан'}</strong></div><div><small>Потрачено</small><strong>{money(budget?.spent_amount)}</strong></div><div><small>Осталось</small><strong className={hasLimit?(budget.available_amount<0?'danger':'f-positive'):''}>{hasLimit?money(budget.available_amount):'—'}</strong></div></div>{admin&&<button className="button secondary" onClick={()=>{setError('');setEditing(true)}}>Настроить лимиты</button>}
     {(budget?.categories||[]).map((c:any)=><div className="f-row" key={c.category_id}><strong className="f-copy">{c.name}</strong><div className="f-number"><b>{money(c.spent_amount)}</b><small>из {money(c.limit_amount)}</small></div></div>)}</>}
   </section><section className="card"><Head title="Выбранный период обзора"><Help text="Эти суммы соответствуют периоду, выбранному во вкладке «Обзор». Лимиты выше всегда относятся к выбранному месяцу бюджета."/></Head><div className="f-row"><span>Доходы</span><b>{money(income)}</b></div><div className="f-row"><span>Расходы</span><b>{money(expense)}</b></div><div className="f-row"><span>Разница за период</span><b>{money(income-expense)}</b></div></section>
   {editing&&<Modal title="Лимиты бюджета" onClose={closeEditor} busy={busy}><form className="f-form f-budget-editor" onSubmit={save}><div className="f-form-fields"><Field label="Общий лимит, ₽"><input type="number" min="0" step="0.01" inputMode="decimal" required placeholder="0" value={limit} onChange={e=>setLimit(e.target.value)}/></Field><div className="f-budget-limits-head"><strong>По категориям</strong><Help text="Добавляйте только категории, для которых нужен отдельный лимит. Суммы указываются в рублях. Удаление строки убирает лимит категории после сохранения. Общий лимит действует независимо от лимитов категорий."/></div>

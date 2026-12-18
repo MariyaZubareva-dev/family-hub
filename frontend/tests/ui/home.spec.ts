@@ -107,6 +107,34 @@ for(const source of ['camera','gallery'])test(`home ${source} photo uploads once
   expect(state.requests.filter(x=>x.path==='/finance/receipts'&&x.method==='POST')).toHaveLength(1)
 })
 
+test('background sync preserves the home layout until the updated plans arrive', async ({page}) => {
+  const state = await mockHome(page)
+  await page.setViewportSize({width: 393, height: 852})
+  await page.goto('/')
+  const plans = page.getByRole('region', {name: 'Планы на сегодня'})
+  await expect(plans.getByText('Забрать заказ')).toBeVisible()
+  const before = await plans.boundingBox()
+
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/v1/reminders', async route => {
+    await held
+    await route.fallback()
+  })
+  try {
+    const refresh = page.waitForRequest('**/api/v1/reminders')
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('family-hub:realtime-change', {detail: 'calendar'})))
+    await refresh
+    await expect(page.getByText('Загружаем обзор…')).toHaveCount(0)
+    await expect(plans.getByText('Забрать заказ')).toBeVisible()
+    expect((await plans.boundingBox())?.y).toBe(before?.y)
+    state.reminders[0].title = 'Забрать новый заказ'
+  } finally {
+    release()
+  }
+  await expect(plans.getByText('Забрать новый заказ')).toBeVisible()
+})
+
 test('home empty state, budget failure and retry do not invent totals',async({page})=>{
   const state=await mockHome(page,{empty:true});state.setFailBudget(true);await page.goto('/')
   await expect(page.getByRole('alert')).toContainText('Бюджет: не удалось загрузить данные.')

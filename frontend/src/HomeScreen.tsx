@@ -13,6 +13,7 @@ function Symbol({kind}:{kind:'camera'|'calendar'|'wallet'}){return <svg width="1
 export default function HomeScreen(p:Props){
   const [analytics,setAnalytics]=useState<any>(null),[events,setEvents]=useState<any[]>([]),[reminders,setReminders]=useState<any[]>([]),[credits,setCredits]=useState<any[]>([])
   const [timezone,setTimezone]=useState(DEFAULT_TIMEZONE),[loading,setLoading]=useState(true),[errors,setErrors]=useState<string[]>([]),[adding,setAdding]=useState(false),[retry,setRetry]=useState(0)
+  const [hasLoaded,setHasLoaded]=useState(false)
   const reminderLock=useRef(false)
   const [reminderBusy,setReminderBusy]=useState(false),[reminderError,setReminderError]=useState(''),[completedReminder,setCompletedReminder]=useState<any>(null)
   const changeReminder=async(item:any,status:'COMPLETED'|'SCHEDULED')=>{
@@ -27,7 +28,7 @@ export default function HomeScreen(p:Props){
   useEffect(()=>{
     let active=true
     const load=async()=>{
-      setLoading(true);setErrors([])
+      setLoading(true)
       let zone=DEFAULT_TIMEZONE;const failed:string[]=[]
       try{zone=(await p.apiGet('/family')).data?.timezone||DEFAULT_TIMEZONE}catch{failed.push('Не удалось загрузить часовой пояс семьи. Время показано по Москве.')}
       const now=zoneParts(new Date(),zone)
@@ -37,7 +38,7 @@ export default function HomeScreen(p:Props){
       const results=await Promise.allSettled(jobs.map(x=>x[1]));if(!active)return
       setTimezone(zone);setAnalytics(null);setEvents([]);setReminders([]);setCredits([])
       results.forEach((result,i)=>{const name=jobs[i][0];if(result.status==='rejected'){failed.push(`${name}: не удалось загрузить данные.`);return}const data=result.value.data;if(name==='Бюджет')setAnalytics(data);if(name==='Кредиты')setCredits(data||[]);if(name==='Встречи')setEvents(data||[]);if(name==='Напоминания')setReminders(data||[])})
-      setErrors(failed);setLoading(false)
+      setErrors(failed);setHasLoaded(true);setLoading(false)
     };void load();return()=>{active=false}
   },[p.visibility.finance,p.visibility.calendar,retry])
   const today=zoneInput(new Date(),timezone).slice(0,10)
@@ -57,7 +58,7 @@ export default function HomeScreen(p:Props){
   return <div className="home-page">
     <div className="section-title"><h2>Главная</h2><span className="h-date">{new Date().toLocaleDateString('ru-RU',{timeZone:timezone,day:'numeric',month:'long'})}</span></div>
     {errors.length>0&&<div className="h-error" role="alert">{errors.map(x=><p key={x}>{x}</p>)}<button className="button secondary" onClick={()=>setRetry(x=>x+1)}>Повторить</button></div>}
-    {loading&&<p className="h-empty" role="status">Загружаем обзор…</p>}
+    {loading&&!hasLoaded&&<p className="h-empty" role="status">Загружаем обзор…</p>}
     {p.visibility.finance&&<section className="card h-budget" aria-label="Бюджет за месяц"><div className="h-head"><span className="h-symbol"><Symbol kind="wallet"/></span><div><h3>Бюджет за месяц</h3><small>{new Date().toLocaleDateString('ru-RU',{timeZone:timezone,month:'long',year:'numeric'})}</small></div><button className="h-link" onClick={()=>p.onFinance('overview')}>Финансы →</button></div>
       {analytics&&<><div className="f-current-cash"><small>Доступно на общие расходы</small><strong className="f-savings-total">{analytics.available_cash!=null?money(analytics.available_cash):'—'}</strong></div><div className="h-chart" aria-label="Расходы по категориям"><div className="h-donut" role="img" aria-label={`Расходы по категориям, всего ${money(sum)}`} style={{background:sum?`conic-gradient(${gradient})`:'#EAF0ED'}}><div><small>Расходы</small><strong>{money(sum)}</strong></div></div><ul className="h-legend">{cats.map((c:any,i:number)=><li key={c.id||c.name}><i style={{background:colors[i]}}/><span>{c.name}<small>{Math.round(c.amount/sum*100)}%</small></span><b>{money(c.amount)}</b></li>)}{!cats.length&&<li className="h-empty">Расходов пока нет</li>}</ul></div>
       <div className="h-metrics" aria-label="Итоги месяца">{[['Доход',analytics.total_income],['Расход',analytics.total_expense],['Разница',analytics.balance]].map(([title,value])=><div key={title}><small>{title}</small><strong className={title==='Разница'?(Number(value)<0?'h-negative':'h-positive'):''}>{money(value)}</strong></div>)}</div></>}
@@ -65,7 +66,7 @@ export default function HomeScreen(p:Props){
     </section>}
     {p.visibility.finance&&<CashbackSummary onOpen={()=>p.onFinance('cashback')}/>}
     {p.visibility.calendar&&<section className="card h-plans" aria-label="Планы на сегодня"><div className="h-head"><span className="h-symbol"><Symbol kind="calendar"/></span><h3>Сегодня <span className="h-count">{plans.length}</span></h3><button className="h-link" onClick={()=>p.onCalendar()}>Календарь →</button></div>
-      {!loading&&!plans.length&&!errors.some(x=>/Встречи:|Напоминания:/.test(x))&&<p className="h-empty">На сегодня планов пока нет.</p>}
+      {hasLoaded&&!plans.length&&!errors.some(x=>/Встречи:|Напоминания:/.test(x))&&<p className="h-empty">На сегодня планов пока нет.</p>}
       {reminderError&&<p className="h-error" role="alert">{reminderError}</p>}
       {completedReminder&&<div className="h-reminder-notice" role="status"><span>Выполнено: {completedReminder.title}</span><button className="h-link" disabled={reminderBusy} onClick={()=>void changeReminder(completedReminder,'SCHEDULED')}>Отменить</button></div>}
       {plans.map(x=><article className="h-plan" key={x.kind+x.id}>{x.kind==='Напоминание'&&<input className="h-reminder-check" type="checkbox" aria-label={'Выполнено: '+x.title} checked={false} disabled={!x.can_complete||reminderBusy} onChange={()=>void changeReminder(x,'COMPLETED')}/>}<time dateTime={x.at}>{new Date(x.at).toLocaleTimeString('ru-RU',{timeZone:timezone,hour:'2-digit',minute:'2-digit'})}</time><div><small>{x.kind}</small><strong>{x.title}</strong></div></article>)}

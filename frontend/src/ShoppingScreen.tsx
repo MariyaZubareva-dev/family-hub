@@ -31,14 +31,15 @@ const errorText=(e:unknown)=>e instanceof Error?e.message:'Не удалось �
 export default function ShoppingScreen({isAdmin=false,startInStore=false,onStartConsumed}:{isAdmin?:boolean;startInStore?:boolean;onStartConsumed?:()=>void}){
   const [items,setItems]=useState<Purchase[]>([]),[categories,setCategories]=useState<Category[]>([])
   const [type,setType]=useState<Kind|'STORE'>('STORE'),[show,setShow]=useState(false),[loading,setLoading]=useState(true)
+  const [hasLoaded,setHasLoaded]=useState(false)
   const [storeReload,setStoreReload]=useState(0),[storeBusy,setStoreBusy]=useState(false)
   const [name,setName]=useState(''),[category,setCategory]=useState(''),[amount,setAmount]=useState(''),[due,setDue]=useState(''),[cadence,setCadence]=useState('3')
   const [quantity,setQuantity]=useState('1'),[editing,setEditing]=useState<Purchase|null>(null)
   const [addingCategory,setAddingCategory]=useState(false),[categoryName,setCategoryName]=useState(''),[categoryError,setCategoryError]=useState('')
   const [busy,setBusy]=useState(''),[error,setError]=useState(''),[formError,setFormError]=useState(''),[notice,setNotice]=useState('')
   const refresh=async()=>{
-    setLoading(true);setError('')
-    try{const [p,c]=await Promise.all([request(''),request('/categories')]);setItems(p.data||[]);setCategories(c.data||[])}
+    setLoading(true)
+    try{const [p,c]=await Promise.all([request(''),request('/categories')]);setItems(p.data||[]);setCategories(c.data||[]);setError('');setHasLoaded(true)}
     catch(e){setError(errorText(e))}finally{setLoading(false)}
   }
   useRealtimeRefresh('shopping',refresh,loading||!!busy||show,type!=='STORE')
@@ -69,7 +70,7 @@ export default function ShoppingScreen({isAdmin=false,startInStore=false,onStart
     <div className="s-tabs" role="tablist" aria-label="Виды покупок">{([['STORE','Магазин'],['RECURRING','Регулярные'],['LARGE','Крупные']] as [Kind|'STORE',string][]).map(([value,label])=><button key={value} id={'shopping-tab-'+value} role="tab" aria-selected={type===value} aria-controls="shopping-list" onClick={()=>{setType(value);setNotice('');if(value!=='STORE')void refresh()}}>{label}</button>)}</div>
     {error&&<div className="s-message s-error" role="alert">{error}</div>}
     {notice&&<div className="s-message" role="status">{notice}<button className="s-icon" aria-label="Закрыть уведомление" onClick={()=>setNotice('')}>×</button></div>}
-    {loading&&<p className="s-empty" role="status">Загружаем покупки…</p>}
+    {loading&&!hasLoaded&&<p className="s-empty" role="status">Загружаем покупки…</p>}
     {type==='STORE'?<StoreList refreshVersion={storeReload} initialAdd={startInStore} onInitialAddConsumed={onStartConsumed} onBusyChange={setStoreBusy}/>:<section className="card" id="shopping-list" role="tabpanel" aria-labelledby={'shopping-tab-'+type}>
       <div className="s-head"><h3>{type==='LARGE'?'Крупные покупки и подарки':'Регулярные покупки'} <span className="s-count">{shown.length}</span></h3><button className="s-add" onClick={()=>open()} disabled={loading}>＋ Добавить</button></div>
       {shown.map(x=><article className="s-item" key={x.id}>
@@ -77,7 +78,7 @@ export default function ShoppingScreen({isAdmin=false,startInStore=false,onStart
         <div className="s-copy"><strong>{x.name}</strong>{type==='RECURRING'&&<small>{x.quantity??1} шт.{x.unit_price!=null?' × '+money(x.unit_price):''}</small>}<small>{x.category||'Без категории'}{x.cadence_months?` · каждые ${x.cadence_months} мес.`:''}</small><small>{x.due_date?dateLabel(x.due_date):'Дата не задана'}{x.creator?.first_name||x.creator?.username?` · ${x.creator.first_name||x.creator.username}`:''}</small></div>
         <div className="s-end"><b>{x.estimated_amount!=null?money(x.estimated_amount):'Сумма не задана'}</b>{type==='RECURRING'&&<button type="button" className="s-add" aria-label={'Изменить покупку: '+x.name} disabled={!!busy} onClick={()=>open(x)}>Изменить</button>}{type==='RECURRING'&&<button className="button secondary" disabled={!!busy} onClick={()=>void mark(x)} aria-label={'Отметить покупку: '+x.name}>{busy===x.id?'Сохраняем…':'Купили'}</button>}</div>
       </article>)}
-      {!loading&&!error&&!shown.length&&<p className="s-empty">{type==='LARGE'?'Добавьте покупку или подарок, который планируете.':'Добавьте товары, которые покупаете регулярно.'}</p>}
+      {hasLoaded&&!error&&!shown.length&&<p className="s-empty">{type==='LARGE'?'Добавьте покупку или подарок, который планируете.':'Добавьте товары, которые покупаете регулярно.'}</p>}
     </section>}
     {show&&<Modal title={editing?'Изменить регулярную покупку':type==='LARGE'?'Добавить покупку или подарок':'Добавить регулярную покупку'} onClose={()=>setShow(false)} busy={!!busy}>
       <form className="f-form s-purchase-form" onSubmit={add}>

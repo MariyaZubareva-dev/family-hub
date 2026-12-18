@@ -25,7 +25,7 @@ export default function PersonalFinanceScreen({categories,admin,onCategoryCreate
     <div className="f-segment" aria-label="Мои финансы"><button aria-pressed={tab==='pots'} onClick={()=>setTab('pots')}>Мои копилки</button><button aria-pressed={tab==='income'} onClick={()=>setTab('income')}>Мои доходы</button></div>
     {error&&<div role="alert" className="f-message error">{error}<button className="button secondary" onClick={()=>void load()}>Повторить</button></div>}
     {notice&&<p role="status" className="f-message">{notice}</p>}
-    {loading&&<p role="status">Обновляем личные финансы…</p>}
+    {loading&&!data&&<p role="status">Обновляем личные финансы…</p>}
     {data&&tab==='pots'&&<>
       <section className="card"><div className="f-head"><h3>Мои накопления</h3><button className="button secondary" onClick={()=>setEdit(null)}>+ Копилка</button></div><strong className="f-savings-total">{money(pots.reduce((s,p)=>s+Number(p.balance),0))}</strong><p className="muted">Копилки видны только вам. Пополнение и возврат денег видны семье без названия копилки и заметок.</p></section>
       {!active.length&&<section className="card"><p>Создайте первую копилку — на отпуск, крупную покупку или без конкретной цели.</p></section>}
