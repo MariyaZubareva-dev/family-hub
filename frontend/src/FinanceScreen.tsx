@@ -283,6 +283,7 @@ async function preparePhoto(file:File):Promise<string> {
 function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onConsumed,ready}:{categories:Category[];admin:boolean;onCategoryCreated:(c:Category)=>void;onSaved:(text:string)=>void;initialFile?:File|null;onConsumed?:()=>void;ready:boolean}) {
   const consumedFile=useRef<File|null>(null)
   const receiptStart = useRef<HTMLElement>(null)
+  const [openedFromHistory, setOpenedFromHistory] = useState(false)
   const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
   const [showBackToTop, setShowBackToTop] = useState(false)
   useEffect(() => {
@@ -311,9 +312,18 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     const p=r.review_payload||r.ai_result?.parsed||r.ai_result?.review_payload||{}
     setReceipt(r);setEditIndex(null);setEditMeta(false);setReceiptTotal(p.receipt_total!=null?String(p.receipt_total):p.total!=null?String(p.total):'');setMerchant(p.merchant||'');setDate(p.date?.slice(0,10)||'');setItems((p.items||[]).map((it:any)=>{const c=categories.find(c=>c.id===it.category_id||c.name===it.category)||(!it.category_needs_review?(categories.find(c=>c.name==='Покупки')||categories[0]):undefined);return {name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,needs_review:!!it.needs_review,category_needs_review:!!it.category_needs_review,category:c?.name||(it.category_needs_review?'':'Покупки'),category_id:c?.id}}));setError('');setNotice('')
   }
-  const upload=async(file:File)=>{if(busy)return;setBusy(true);setError('');try{const image=await preparePhoto(file);const j=await request('/finance/receipts','POST',{file_name:file.name,mime_type:image.slice(5,image.indexOf(';')),image_data:image});select(j.data);if(j.data.duplicate)setNotice('Этот чек уже загружен в семье. Открыли сохранённый чек — повторные расходы не созданы.');await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+  const upload=async(file:File)=>{if(busy)return;setBusy(true);setError('');try{const image=await preparePhoto(file);const j=await request('/finance/receipts','POST',{file_name:file.name,mime_type:image.slice(5,image.indexOf(';')),image_data:image});setOpenedFromHistory(false);select(j.data);if(j.data.duplicate)setNotice('Этот чек уже загружен в семье. Открыли сохранённый чек — повторные расходы не созданы.');await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   useEffect(()=>{if(initialFile&&ready&&consumedFile.current!==initialFile){consumedFile.current=initialFile;void upload(initialFile);onConsumed?.()}},[initialFile,ready])
-  const open=async(id:string)=>{if(busy)return;setBusy(true);setError('');try{select((await request(`/finance/receipts/${id}`)).data)}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+  const closeReceipt = () => {setReceipt(null);setError('');setNotice('')}
+  const open=async(id:string)=>{
+    if(busy)return
+    if(openedFromHistory&&receipt?.id===id){closeReceipt();return}
+    setBusy(true);setError('')
+    try{
+      const result = await request(`/finance/receipts/${id}`)
+      select(result.data);setOpenedFromHistory(true)
+    }catch(e){setError(errorText(e))}finally{setBusy(false)}
+  }
   useEffect(()=>{
     if(!receipt||receipt.ocr_status!=='AWAITING_DATA'||dirty||busy||items.length)return
     let active=true
@@ -356,10 +366,9 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     ? 'QR-код прочитан: сумма и дата взяты из него. Проверьте позиции по чеку.'
     : 'QR-код прочитан: сумма и дата взяты из него. Для получения списка товаров по QR нужно подключить сервис электронных чеков.'):receipt?.qr_state==='UNSUPPORTED'?'Это чек возврата или другой операции. Его нельзя сохранить как расход по покупке.':receipt?.qr_state==='ACCESS_ERROR'?'Сервис не принял ключ доступа. Попросите администратора проверить настройку распознавания чеков.':receipt?.qr_state==='LIMIT_EXCEEDED'?'Достигнут лимит запросов сервиса чеков. Сумма и дата сохранены из QR-кода. Можно заполнить позиции вручную или повторить запрос после восстановления лимита.':receipt?.qr_state==='INVALID_QR'?'Сервис не подтвердил реквизиты чека. Попробуйте другое фото или заполните позиции вручную.':['INVALID_DATA','UNAVAILABLE'].includes(receipt?.qr_state)?'Не удалось получить полный электронный чек. Повторите запрос позже или заполните позиции вручную.':''
   const editItem=editIndex===null?null:items[editIndex]
-  return <div className="f-stack f-receipts"><section className="card" ref={receiptStart} tabIndex={-1}><Head title={receipt?'Проверка чека':'Чеки'}><div className="f-actions"><Help text="По фискальному QR получаем электронный чек. Линейный штрихкод магазина его не заменяет: такой чек читается по тексту на фото. Снимайте один чек целиком, сверху, не закрывая товары и итог. Расходы создаются после проверки позиций. Для исправления нажмите на карандаш у товара; сумма позиций должна совпасть с итогом чека."/>{receipt&&<button className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={()=>setReceipt(null)}>×</button>}</div></Head>
-    {!receipt&&<div className="f-receipt-upload">{[{label:'Сфотографировать чек',camera:true},{label:'Выбрать из галереи',camera:false}].map(({label,camera})=><label key={label} className={`button ${camera?'primary':'secondary'} f-upload ${busy?'f-disabled':''}`}>{busy?'Обрабатываем…':label}<input aria-label={camera?'Сфотографировать чек':'Фото чека'} type="file" accept="image/jpeg,image/png,image/webp" capture={camera?'environment':undefined} disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f)}}/></label>)}</div>}
-    <Message text={error} error/><Message text={notice}/>
-    {receipt&&<div className="f-receipt-review">
+  const inlineReceipt = openedFromHistory && receipt && history.some(r => r.id === receipt.id)
+  const topReceipt = receipt && !inlineReceipt
+  const review = receipt&&<div className="f-receipt-review">
       <Message text={qrMessage}/>
       {!items.length&&<Message text={ocrFailureMessage} error/>}
       {multipleReceipts&&<Message text="На фото несколько чеков. Загрузите отдельное фото нужного чека целиком, чтобы не смешать покупки." error/>}
@@ -373,7 +382,11 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       {!confirmed&&<div className="f-receipt-tools"><button className="button ghost" disabled={busy} onClick={()=>{setItems(rows=>[...rows,{name:'',qty:1,price:0,category:categories.find(c=>c.name==='Покупки')?.name||categories[0]?.name||'Покупки',category_id:categories.find(c=>c.name==='Покупки')?.id||categories[0]?.id}]);setEditIndex(items.length)}}>＋ Позиция</button><button className="button ghost" disabled={busy} onClick={()=>void retry()}>{busy?'Распознаём…':'Распознать ещё раз'}</button></div>}
       <div className="f-receipt-total"><div><span>Итого по позициям</span><b>{receipt.qr_state==='WAITING'&&!items.length?'—':money(total)}</b></div>{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?'Расходы по чеку сохранены.':confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
       {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':'Подтвердить расходы'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
-    </div>}
+  </div>
+  return <div className="f-stack f-receipts"><section className="card" ref={receiptStart} tabIndex={-1}><Head title={topReceipt?'Проверка чека':'Чеки'}><div className="f-actions"><Help text="По фискальному QR получаем электронный чек. Линейный штрихкод магазина его не заменяет: такой чек читается по тексту на фото. Снимайте один чек целиком, сверху, не закрывая товары и итог. Расходы создаются после проверки позиций. Для исправления нажмите на карандаш у товара; сумма позиций должна совпасть с итогом чека."/>{topReceipt&&<button className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button>}</div></Head>
+    {!topReceipt&&<div className="f-receipt-upload">{[{label:'Сфотографировать чек',camera:true},{label:'Выбрать из галереи',camera:false}].map(({label,camera})=><label key={label} className={`button ${camera?'primary':'secondary'} f-upload ${busy?'f-disabled':''}`}>{busy?'Обрабатываем…':label}<input aria-label={camera?'Сфотографировать чек':'Фото чека'} type="file" accept="image/jpeg,image/png,image/webp" capture={camera?'environment':undefined} disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f)}}/></label>)}</div>}
+    {!inlineReceipt&&<><Message text={error} error/><Message text={notice}/></>}
+    {topReceipt&&review}
   </section>
   <section className="card">
     <Head title="История чеков"/>
@@ -384,18 +397,26 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       </div>
       {history.map(r=>{
         const opened = receipt?.id === r.id
+        const expanded = opened && inlineReceipt
+        const panelId = `receipt-review-${r.id}`
         const day = purchaseDay(r)
         const historyDate = historySort==='added' ? `Добавлен ${dateLabel(r.created_at)}` : day ? dateLabel(day) : 'Дата покупки не указана'
-        return <div key={r.id} className={`f-row f-receipt-history${opened?' f-receipt-history-opened':''}`}>
-          <button type="button" className="f-history f-history-open" aria-current={opened?'true':undefined} disabled={busy} onClick={()=>void open(r.id)}>
+        return <div key={r.id}><div className={`f-row f-receipt-history${opened?' f-receipt-history-opened':''}`}>
+          <button type="button" className="f-history f-history-open" aria-current={opened?'true':undefined} aria-expanded={!!expanded} aria-controls={expanded?panelId:undefined} disabled={busy} onClick={()=>void open(r.id)}>
             <div className="f-copy">
               <strong>{r.review_payload?.merchant||r.file_name||'Чек'}</strong>
               <small>{historyDate} · {status(r)}</small>
               {opened&&<small className="f-receipt-open-label">Открыт</small>}
             </div>
-            <span aria-hidden="true">›</span>
+            <span aria-hidden="true">{expanded?'⌄':'›'}</span>
           </button>
           {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить черновик ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
+        </div>
+        {expanded&&<section id={panelId} className="f-receipt-history-details" aria-label="Детали чека">
+          <Head title="Проверка чека"><button type="button" className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button></Head>
+          <Message text={error} error/><Message text={notice}/>
+          {review}
+        </section>}
         </div>
       })}
     </>:<Empty>Загруженных чеков пока нет.</Empty>}

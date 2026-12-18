@@ -334,3 +334,9 @@
   color: var(--primary);
   font-weight: 600;
 }
+
+.f-receipt-history-details {
+  min-width: 0;
+  padding: 10px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
