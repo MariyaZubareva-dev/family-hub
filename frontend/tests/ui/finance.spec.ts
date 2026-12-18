@@ -223,6 +223,11 @@ test('receipt history switches dates and marks the open receipt', async ({page})
   const opened = page.getByRole('button', {name:/Поздняя загрузка/})
   await expect(opened).toHaveAttribute('aria-current', 'true')
   await expect(opened).toContainText('Открыт')
+  const inset = await opened.locator('strong').evaluate(text => {
+    const row = text.closest('.f-receipt-history')!
+    return text.getBoundingClientRect().left - row.getBoundingClientRect().left
+  })
+  expect(inset).toBeGreaterThanOrEqual(10)
   await expect(opened).toHaveAttribute('aria-expanded', 'true')
   const details = page.locator('.f-receipt-history-opened + .f-receipt-history-details')
   await expect(details.getByText('Итого по позициям')).toBeVisible()
