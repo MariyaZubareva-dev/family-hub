@@ -185,6 +185,27 @@ test('background finance sync keeps the receipt panel in place', async ({page}) 
   await expect(refresh).toBeEnabled()
 })
 
+test('receipt warns about an Ozon duplicate and recalculates the amount to account for', async ({page}) => {
+  const state = await mockFinance(page)
+  const rail = {name:'Карниз для штор', qty:1, price:100, category:'Покупки', category_id:'e2'}
+  state.receipts.push(
+    {id:'prepaid', file_name:'Предоплата', created_at:'2026-12-10', ocr_status:'CONFIRMED', review_payload:{merchant:'ООО «Интернет Решения»', date:'2026-12-09', items:[rail]}},
+    {id:'partial', file_name:'Выдача', can_edit:true, created_at:'2026-12-16', ocr_status:'COMPLETED', review_payload:{merchant:'Ozon', date:'2026-12-16', receipt_total:130, items:[rail, {name:'Обработка заказа', qty:1, price:30, category:'Покупки', category_id:'e2'}]}},
+  )
+  await page.goto('/?section=finance')
+  await tab(page, 'Чеки')
+  await page.getByRole('button', {name:/Ozon.*Проверьте позиции/}).click()
+  const details = page.getByRole('region', {name:'Детали чека'})
+  await expect(details.getByText('Похожая позиция в чеке от 09.12.2026.')).toBeVisible()
+  await expect(details.getByRole('button', {name:'Исключить позицию 2'})).toHaveCount(0)
+  await details.getByRole('button', {name:'Исключить позицию 1'}).click()
+  await expect(details.getByText('К учёту · исключено позиций: 1').locator('..')).toContainText('30 ₽')
+  await expect(details.getByLabel('Итог на чеке, ₽')).toHaveValue('130')
+  await details.getByRole('button', {name:'Черновик', exact:true}).click()
+  await expect(details.getByRole('button', {name:'Вернуть позицию 1'})).toBeVisible()
+  expect(state.requests.find(r=>r.path==='/finance/receipts/partial'&&r.body)?.body?.items[0].excluded_duplicate).toBe(true)
+})
+
 test('receipt history switches dates and marks the open receipt', async ({page}) => {
   const state = await mockFinance(page)
   state.receipts.push(

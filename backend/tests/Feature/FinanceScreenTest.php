@@ -93,6 +93,23 @@ class FinanceScreenTest extends TestCase
         $this->assertDatabaseCount('finance_transactions',0);
     }
 
+    public function test_receipt_excludes_reviewed_duplicates_from_expenses_but_keeps_fiscal_total(): void
+    {
+        $this->categories();
+        $id = $this->upload();
+        $payload = ['date'=>'2026-10-20','receipt_total'=>130,'total'=>130,'items'=>[
+            ['name'=>'Карниз','qty'=>1,'price'=>100,'category'=>'Покупки','excluded_duplicate'=>true],
+            ['name'=>'Обработка заказа','qty'=>1,'price'=>30,'category'=>'Покупки'],
+        ]];
+        $this->patchJson("/api/v1/finance/receipts/$id", $payload)
+            ->assertOk()->assertJsonPath('data.review_payload.items.0.excluded_duplicate', true);
+        $this->postJson("/api/v1/finance/receipts/$id/confirm", $payload)
+            ->assertCreated()->assertJsonPath('data.total_amount',30)
+            ->assertJsonPath('data.receipt.review_payload.receipt_total',130);
+        $this->assertDatabaseCount('finance_transactions',1);
+        $this->assertDatabaseHas('finance_transactions',['receipt_id'=>$id,'amount'=>30,'description'=>'Обработка заказа']);
+    }
+
     public function test_receipt_confirmation_creates_expenses_once(): void
     {
         $this->travelTo(\Illuminate\Support\Carbon::parse('2026-12-16 12:00:00'));

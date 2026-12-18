@@ -369,6 +369,7 @@ class FinanceCoreController extends FinanceBaseController
             'items.*.price'=>'required_with:items|numeric|min:0',
             'items.*.category'=>'nullable|string|max:120',
             'items.*.category_id'=>'nullable|string',
+            'items.*.excluded_duplicate'=>'sometimes|boolean',
             'items.*.category_needs_review'=>'sometimes|boolean',
         ]);
         $previous = $row->review_payload ? json_decode($row->review_payload, true) : [];
@@ -426,6 +427,7 @@ class FinanceCoreController extends FinanceBaseController
             'items.*.price'=>'required|numeric|gt:0',
             'items.*.category'=>'nullable|string|max:120',
             'items.*.category_id'=>'nullable|string',
+            'items.*.excluded_duplicate'=>'sometimes|boolean',
 
         ]);
 
@@ -455,6 +457,7 @@ class FinanceCoreController extends FinanceBaseController
             abort_unless($locked, 404, 'Чек удалён или недоступен.');
             abort_if($locked->ocr_status === 'CONFIRMED', 409, 'Чек уже подтверждён.');
             foreach ($d['items'] as $item) {
+                if (!empty($item['excluded_duplicate'])) continue;
                 $qty = isset($item['qty']) ? (float)$item['qty'] : 1;
                 $price = (float)$item['price'];
                 // Each line creates an expense for its actual quantity and unit price.

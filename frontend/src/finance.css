@@ -340,3 +340,10 @@
   padding: 10px 0 14px;
   border-bottom: 1px solid var(--border);
 }
+
+.f-receipt-duplicate-note {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #fff5df;
+  color: #794705;
+}

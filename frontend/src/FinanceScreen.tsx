@@ -11,7 +11,7 @@ import CreditTools, {CreditActionIcon} from './CreditTools'
 type Kind = 'EXPENSE' | 'INCOME'
 type Tab = 'overview' | 'income' | 'categories' | 'receipts' | 'credits' | 'budget' | 'cashback'
 type Category = { id:string; name:string; transaction_type:Kind; icon?:string; color?:string }
-type Item = { name:string; qty:number; price:number; category:string; category_id?:string; needs_review?:boolean; category_needs_review?:boolean }
+type Item = { name:string; qty:number; price:number; category:string; category_id?:string; needs_review?:boolean; category_needs_review?:boolean; excluded_duplicate?:boolean }
 const money = (value:unknown) => `${Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits:2 })} ₽`
 const today = () => new Date().toLocaleDateString('sv-SE')
 const dateLabel = (value:string) => value ? new Date(value.slice(0,10)+'T12:00:00').toLocaleDateString('ru-RU') : '—'
@@ -310,7 +310,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     setDirty(false)
     setMetadataReviewed(false)
     const p=r.review_payload||r.ai_result?.parsed||r.ai_result?.review_payload||{}
-    setReceipt(r);setEditIndex(null);setEditMeta(false);setReceiptTotal(p.receipt_total!=null?String(p.receipt_total):p.total!=null?String(p.total):'');setMerchant(p.merchant||'');setDate(p.date?.slice(0,10)||'');setItems((p.items||[]).map((it:any)=>{const c=categories.find(c=>c.id===it.category_id||c.name===it.category)||(!it.category_needs_review?(categories.find(c=>c.name==='Покупки')||categories[0]):undefined);return {name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,needs_review:!!it.needs_review,category_needs_review:!!it.category_needs_review,category:c?.name||(it.category_needs_review?'':'Покупки'),category_id:c?.id}}));setError('');setNotice('')
+    setReceipt(r);setEditIndex(null);setEditMeta(false);setReceiptTotal(p.receipt_total!=null?String(p.receipt_total):p.total!=null?String(p.total):'');setMerchant(p.merchant||'');setDate(p.date?.slice(0,10)||'');setItems((p.items||[]).map((it:any)=>{const c=categories.find(c=>c.id===it.category_id||c.name===it.category)||(!it.category_needs_review?(categories.find(c=>c.name==='Покупки')||categories[0]):undefined);return {name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,needs_review:!!it.needs_review,category_needs_review:!!it.category_needs_review,excluded_duplicate:!!it.excluded_duplicate,category:c?.name||(it.category_needs_review?'':'Покупки'),category_id:c?.id}}));setError('');setNotice('')
   }
   const upload=async(file:File)=>{if(busy)return;setBusy(true);setError('');try{const image=await preparePhoto(file);const j=await request('/finance/receipts','POST',{file_name:file.name,mime_type:image.slice(5,image.indexOf(';')),image_data:image});setOpenedFromHistory(false);select(j.data);if(j.data.duplicate)setNotice('Этот чек уже загружен в семье. Открыли сохранённый чек — повторные расходы не созданы.');await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   useEffect(()=>{if(initialFile&&ready&&consumedFile.current!==initialFile){consumedFile.current=initialFile;void upload(initialFile);onConsumed?.()}},[initialFile,ready])
@@ -332,10 +332,15 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   },[receipt?.id,receipt?.ocr_status,dirty,busy,items.length])
   const update=(index:number,patch:Partial<Item>)=>{setDirty(true);setItems(rows=>rows.map((r,i)=>i===index?{...r,...patch,...(patch.category_id?{category_needs_review:false}:{})}:r))}
   const total=items.reduce((s,i)=>s+Math.round(i.qty*i.price*100)/100,0),finalized=receipt?.ocr_status==='CONFIRMED',confirmed=finalized||receipt?.can_edit===false
+  const includedItems = items.filter(item => !item.excluded_duplicate)
+  const accountedTotal = includedItems.reduce((sum, item) => sum + Math.round(item.qty * item.price * 100), 0) / 100
+  const excludedCount = items.length - includedItems.length
+  const duplicates = !confirmed && receipt ? possibleReceiptDuplicates(list, receipt.id, merchant, date, items) : []
+  const hasDuplicates = duplicates.some(Boolean)
   const metadataReason=receipt?.review_payload?.review_reason,metadataNeedsReview=!metadataReviewed&&['TOTAL_UNCERTAIN','DATE_UNCERTAIN'].includes(metadataReason)
   const ocrFailureMessage=metadataReason==='OCR_TIMEOUT'?'Сервер не успел обработать чек. Фото сохранено — нажмите «Распознать ещё раз».':metadataReason==='OCR_UNAVAILABLE'?'Распознавание на сервере сейчас недоступно. Фото сохранено — сообщите администратору.':''
-  const expected=receiptTotal.trim()===''?null:Number(receiptTotal),balanced=expected!==null&&expected>0&&Math.abs(total-expected)<=0.02,validItems=!!date&&!metadataNeedsReview&&receipt?.qr_state!=='UNSUPPORTED'&&items.length>0&&items.every(i=>i.name.trim()&&i.qty>0&&i.price>0&&!i.needs_review&&(!i.category_needs_review||!!i.category_id))
-  const problemIndex=items.findIndex(i=>!i.name.trim()||i.qty<=0||i.price<=0||i.needs_review||i.category_needs_review&&!i.category_id)
+  const expected=receiptTotal.trim()===''?null:Number(receiptTotal),balanced=expected!==null&&expected>0&&Math.abs(total-expected)<=0.02,validItems=!!date&&!metadataNeedsReview&&receipt?.qr_state!=='UNSUPPORTED'&&items.length>0&&items.every(i=>i.name.trim()&&i.qty>0&&i.price>0&&!i.needs_review&&(i.excluded_duplicate||!i.category_needs_review||!!i.category_id))
+  const problemIndex=items.findIndex(i=>!i.name.trim()||i.qty<=0||i.price<=0||i.needs_review||!i.excluded_duplicate&&i.category_needs_review&&!i.category_id)
   const multipleReceipts=receipt?.review_payload?.review_reason==='MULTIPLE_RECEIPTS'
   const reviewMessage=ocrFailureMessage&&!items.length?'Можно повторить обработку сохранённого фото или заполнить чек вручную.':metadataNeedsReview?(metadataReason==='TOTAL_UNCERTAIN'?'Итог прочитан по-разному. Сверьте сумму с фото и введите её в поле «Итог на чеке».':'Дата прочитана по-разному. Сверьте её с фото и сохраните через карандаш у названия чека.'):multipleReceipts&&!items.length?'Нужно фото одного чека целиком.':receipt?.qr_state==='WAITING'&&!items.length?'Позиции появятся после получения электронного чека.':!date?'Укажите дату покупки через карандаш у названия чека.':expected===null||!Number.isFinite(expected)||expected<=0?'Итог не распознан. Введите сумму с чека в поле выше.':!items.length?'Добавьте хотя бы одну позицию чека.':problemIndex>=0?(items[problemIndex].category_needs_review&&!items[problemIndex].category_id?`Выберите категорию позиции ${problemIndex+1}.`:`Проверьте название, количество и цену позиции ${problemIndex+1}.`):!balanced?`На чеке ${money(expected)} — проверьте позиции. Добавьте пропущенные товары или исправьте цифры.`: 'Всё готово. Нажмите «Подтвердить расходы».'
   const save=async(confirm:boolean)=>{
@@ -344,11 +349,11 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       if(confirm&&!date)throw new Error('Укажите дату покупки с чека перед подтверждением.')
       if(confirm&&metadataNeedsReview)throw new Error('Проверьте и сохраните сумму и дату чека.')
       if(confirm&&(!items.length||items.some(i=>!i.name.trim()||i.qty<=0||i.price<=0||i.needs_review)))throw new Error('Укажите название, количество и цену для каждой позиции.')
-      if(confirm&&items.some(i=>i.category_needs_review&&!i.category_id))throw new Error('Выберите категорию для каждой позиции чека.')
+      if(confirm&&items.some(i=>!i.excluded_duplicate&&i.category_needs_review&&!i.category_id))throw new Error('Выберите категорию для каждой позиции чека.')
       if(confirm&&!balanced)throw new Error('Сумма позиций не совпадает с итогом чека. Проверьте количество, цены и итог.');
       const payload={merchant,date:date||null,total,receipt_total:expected,items}
       const j=await request(`/finance/receipts/${receipt.id}${confirm?'/confirm':''}`,confirm?'POST':'PATCH',payload)
-      if(confirm){setReceipt(null);setItems([]);onSaved(`Чек подтверждён. Добавлены расходы на ${money(j.data.total_amount)}.`)}else {setReceipt(j.data);setNotice('Черновик чека сохранён.')}
+      if(confirm){setReceipt(null);setItems([]);onSaved(j.data.created_count===0?'Чек сохранён без новых расходов.':`Чек подтверждён. Добавлены расходы на ${money(j.data.total_amount)}.`)}else {setReceipt(j.data);setNotice('Черновик чека сохранён.')}
       await refresh()
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
@@ -374,14 +379,24 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       {multipleReceipts&&<Message text="На фото несколько чеков. Загрузите отдельное фото нужного чека целиком, чтобы не смешать покупки." error/>}
       <div className="f-receipt-meta"><div className="f-copy"><strong>{merchant||'Чек'} · {date?dateLabel(date):'Дата покупки не указана'}</strong></div>{!confirmed&&<button className="f-icon" disabled={busy} aria-label="Изменить данные чека" onClick={()=>{setDirty(true);setEditMeta(true)}}>✎</button>}</div>
       {!items.length&&!multipleReceipts&&!ocrFailureMessage&&receipt.qr_state!=='WAITING'&&receipt.qr_state!=='UNSUPPORTED'&&<Message text="Фото сохранено, но позиции не удалось прочитать. Загрузите чёткое фото одного чека целиком или добавьте товары вручную."/>}
+      {hasDuplicates&&<p className="f-receipt-duplicate-note" role="status">В другом проведённом чеке есть похожие позиции. Проверьте их перед подтверждением.</p>}
       <div className="f-receipt-lines">{items.map((it,index)=><div className="f-receipt-line" key={index}>
-        <span className="f-line-index">{index+1}</span><div className="f-copy"><strong title={it.name}>{it.name||'Без названия'}</strong><small>{it.qty>0?it.qty:'?'} × {money(it.price)}{it.needs_review&&<span className="danger"> · Проверьте цифры</span>}</small>{confirmed?<small>Категория: {it.category}</small>:<div className="f-line-category"><span>Категория</span><CategorySelect receiptItem={it.name} categories={categories} admin={admin} label={`Категория позиции ${index+1}`} value={it.category_id||''} disabled={busy} onSelect={c=>update(index,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div>}</div><div className="f-line-end"><b>{money(Math.round(it.qty*it.price*100)/100)}</b>{!confirmed&&<button className="f-icon" aria-label={`Изменить позицию ${index+1}`} disabled={busy} onClick={()=>setEditIndex(index)}>✎</button>}</div>
+        <span className="f-line-index">{index+1}</span><div className="f-copy"><strong title={it.name}>{it.name||'Без названия'}</strong><small>{it.qty>0?it.qty:'?'} × {money(it.price)}{it.needs_review&&<span className="danger"> · Проверьте цифры</span>}</small>{it.excluded_duplicate?<small>Исключена из расходов</small>:confirmed?<small>Категория: {it.category}</small>:<div className="f-line-category"><span>Категория</span><CategorySelect receiptItem={it.name} categories={categories} admin={admin} label={`Категория позиции ${index+1}`} value={it.category_id||''} disabled={busy} onSelect={c=>update(index,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div>}
+          {!confirmed&&(duplicates[index]||it.excluded_duplicate)&&<div className="f-receipt-duplicate-note">
+            {duplicates[index]&&<small>Похожая позиция в чеке от {dateLabel(duplicates[index]!)}.</small>}
+            <button type="button" className="button ghost" disabled={busy}
+              aria-label={`${it.excluded_duplicate?'Вернуть':'Исключить'} позицию ${index+1}`}
+              onClick={()=>update(index,{excluded_duplicate:!it.excluded_duplicate})}>
+              {it.excluded_duplicate?'Вернуть в расходы':'Исключить как дубль'}
+            </button>
+          </div>}
+        </div><div className="f-line-end"><b>{money(Math.round(it.qty*it.price*100)/100)}</b>{!confirmed&&<button className="f-icon" aria-label={`Изменить позицию ${index+1}`} disabled={busy} onClick={()=>setEditIndex(index)}>✎</button>}</div>
       </div>)}</div>
-      {!confirmed&&items.length>0&&<ReceiptRegularMatches key={receipt.id} items={items} date={date} disabled={busy||!date||metadataNeedsReview}/>}
+      {!confirmed&&includedItems.length>0&&<ReceiptRegularMatches key={receipt.id} items={includedItems} date={date} disabled={busy||!date||metadataNeedsReview}/>}
       {!confirmed&&items.some(i=>i.category_needs_review)&&<div className="f-row"><small>Есть позиции без точного подбора категории.</small><Help label="Как проверить категории чека" text="Проверьте категории товаров: при неоднозначном названии оставлена общая категория или пустое поле. Выберите подходящую из списка. Подтверждённый выбор будет учтён для такого же товара в следующих чеках семьи."/></div>}
       {!confirmed&&<div className="f-receipt-tools"><button className="button ghost" disabled={busy} onClick={()=>{setItems(rows=>[...rows,{name:'',qty:1,price:0,category:categories.find(c=>c.name==='Покупки')?.name||categories[0]?.name||'Покупки',category_id:categories.find(c=>c.name==='Покупки')?.id||categories[0]?.id}]);setEditIndex(items.length)}}>＋ Позиция</button><button className="button ghost" disabled={busy} onClick={()=>void retry()}>{busy?'Распознаём…':'Распознать ещё раз'}</button></div>}
-      <div className="f-receipt-total"><div><span>Итого по позициям</span><b>{receipt.qr_state==='WAITING'&&!items.length?'—':money(total)}</b></div>{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?'Расходы по чеку сохранены.':confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
-      {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':'Подтвердить расходы'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
+      <div className="f-receipt-total"><div><span>Итого по позициям</span><b>{receipt.qr_state==='WAITING'&&!items.length?'—':money(total)}</b></div>{excludedCount>0&&<div><span>К учёту · исключено позиций: {excludedCount}</span><b>{money(accountedTotal)}</b></div>}{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?(includedItems.length?'Расходы по чеку сохранены.':'Чек сохранён без новых расходов.'):confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
+      {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':includedItems.length?'Подтвердить расходы':'Сохранить без расходов'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
   </div>
   return <div className="f-stack f-receipts"><section className="card" ref={receiptStart} tabIndex={-1}><Head title={topReceipt?'Проверка чека':'Чеки'}><div className="f-actions"><Help text="По фискальному QR получаем электронный чек. Линейный штрихкод магазина его не заменяет: такой чек читается по тексту на фото. Снимайте один чек целиком, сверху, не закрывая товары и итог. Расходы создаются после проверки позиций. Для исправления нажмите на карандаш у товара; сумма позиций должна совпасть с итогом чека."/>{topReceipt&&<button className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button>}</div></Head>
     {!topReceipt&&<div className="f-receipt-upload">{[{label:'Сфотографировать чек',camera:true},{label:'Выбрать из галереи',camera:false}].map(({label,camera})=><label key={label} className={`button ${camera?'primary':'secondary'} f-upload ${busy?'f-disabled':''}`}>{busy?'Обрабатываем…':label}<input aria-label={camera?'Сфотографировать чек':'Фото чека'} type="file" accept="image/jpeg,image/png,image/webp" capture={camera?'environment':undefined} disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f)}}/></label>)}</div>}
@@ -427,6 +442,32 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   {editMeta&&<Modal title="Данные чека" onClose={()=>setEditMeta(false)}><div className="f-form"><div className="f-form-fields"><Field label="Магазин"><input maxLength={255} value={merchant} onChange={e=>setMerchant(e.target.value)}/></Field><Field label="Дата покупки"><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div><button className="button primary" onClick={()=>{if(metadataReason==='DATE_UNCERTAIN')setMetadataReviewed(true);setEditMeta(false)}}>Готово</button></div></Modal>}
   </div>
 }
+function possibleReceiptDuplicates(
+  history: {id:string;ocr_status:string;review_payload?:{merchant?:string;date?:string;items?:Item[]}}[],
+  receiptId: string, merchant: string, date: string, items: Item[],
+) {
+  const normalize = (text:string) => text.toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/[^\p{L}\p{N}]+/gu,' ').trim()
+  const merchantKey = (name:string) => {
+    const key = normalize(name).replace(/\b(ooo|llc)\b/g,'').replace(/(^| )ооо(?= |$)/g,' ').trim()
+    return /(^| )(ozon|озон)( |$)|интернет решения/.test(key) ? 'ozon' : key
+  }
+  const itemKey = (item:Item) => JSON.stringify([normalize(item.name), Number(item.qty), Math.round(item.price * 100)])
+  const currentMerchant = merchantKey(merchant)
+  const currentDate = Date.parse(date)
+  if (!currentMerchant || !Number.isFinite(currentDate)) return []
+  const matches = new Map<string,string>()
+  for (const candidate of history) {
+    const saved = candidate.review_payload
+    if (candidate.id === receiptId || candidate.ocr_status !== 'CONFIRMED' || !saved?.date ||
+        merchantKey(saved.merchant || '') !== currentMerchant ||
+        !(Math.abs(Date.parse(saved.date) - currentDate) <= 30 * 86400000)) continue
+    for (const item of saved.items || []) {
+      if (!item.excluded_duplicate && item.name) matches.set(itemKey(item), saved.date)
+    }
+  }
+  return items.map(item => matches.get(itemKey(item)))
+}
+
 function productTokens(value:string):string[] {
   const ignored=new Set(['шт','штука','штук','кг','г','гр','мл','л','уп','упак','пакет','штучный'])
   return [...new Set(value.toLocaleLowerCase('ru-RU').replace(/ё/g,'е').replace(/[0-9]+([.,][0-9]+)?/g,' ').replace(/[^а-яa-z]+/gi,' ').split(/\s+/).filter(x=>x.length>=3&&!ignored.has(x)))]
