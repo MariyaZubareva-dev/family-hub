@@ -185,6 +185,31 @@ test('background finance sync keeps the receipt panel in place', async ({page}) 
   await expect(refresh).toBeEnabled()
 })
 
+test('receipt history switches dates and marks the open receipt', async ({page}) => {
+  const state = await mockFinance(page)
+  state.receipts.push(
+    {id:'new-purchase', file_name:'Новая покупка', created_at:'2026-12-10', ocr_status:'CONFIRMED', review_payload:{date:'2026-12-09',items:[]}},
+    {id:'new-upload', file_name:'Поздняя загрузка', created_at:'2026-12-16', ocr_status:'CONFIRMED', review_payload:{date:'2026-11-20',items:[]}},
+    {id:'no-date', file_name:'Чек без даты', created_at:'2026-12-17', ocr_status:'NEEDS_REVIEW', review_payload:{items:[]}},
+  )
+  await page.setViewportSize({width:393, height:852})
+  await page.goto('/?section=finance')
+  await tab(page, 'Чеки')
+  const rows = page.locator('.f-receipt-history button.f-history-open')
+  await expect(rows.locator('strong')).toHaveText(['Новая покупка','Поздняя загрузка','Чек без даты'])
+  await expect(rows.last()).toContainText('Дата покупки не указана')
+  await rows.nth(1).click()
+  const opened = page.getByRole('button', {name:/Поздняя загрузка/})
+  await expect(opened).toHaveAttribute('aria-current', 'true')
+  await expect(opened).toContainText('Открыт')
+  await page.getByRole('button', {name:'По дате добавления', exact:true}).click()
+  await expect(rows.locator('strong')).toHaveText(['Чек без даты','Поздняя загрузка','Новая покупка'])
+  await expect(opened).toContainText('Добавлен 16.12.2026')
+  await expect(opened).toHaveAttribute('aria-current', 'true')
+  await page.getByRole('button', {name:'Закрыть чек'}).click()
+  await expect(opened).not.toHaveAttribute('aria-current', 'true')
+})
+
 test('returning to the top keeps the open receipt', async ({page}) => {
   const state = await mockFinance(page)
   const items = Array.from({length: 20}, (_, i) => ({

@@ -323,3 +323,14 @@
   font-weight: 600;
   cursor: pointer;
 }
+
+.f-receipt-history-opened {
+  border-radius: 8px;
+  background: var(--primary-soft-2);
+  box-shadow: inset 3px 0 var(--primary);
+  padding-inline: 8px;
+}
+.f-receipt-history .f-receipt-open-label {
+  color: var(--primary);
+  font-weight: 600;
+}

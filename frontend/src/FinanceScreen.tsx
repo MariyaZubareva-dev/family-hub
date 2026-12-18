@@ -283,6 +283,7 @@ async function preparePhoto(file:File):Promise<string> {
 function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onConsumed,ready}:{categories:Category[];admin:boolean;onCategoryCreated:(c:Category)=>void;onSaved:(text:string)=>void;initialFile?:File|null;onConsumed?:()=>void;ready:boolean}) {
   const consumedFile=useRef<File|null>(null)
   const receiptStart = useRef<HTMLElement>(null)
+  const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
   const [showBackToTop, setShowBackToTop] = useState(false)
   useEffect(() => {
     const update = () => setShowBackToTop(window.scrollY > 240)
@@ -343,6 +344,12 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   }
   const retry=async()=>{if(busy)return;setBusy(true);setError('');try{select((await request(`/finance/receipts/${receipt.id}/retry`,'POST',{})).data);await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   const remove=async()=>{if(busy||!deleting)return;setBusy(true);setError('');try{await request(`/finance/receipts/${deleting.id}`,'DELETE');if(receipt?.id===deleting.id){setReceipt(null);setItems([])}setDeleting(null);await refresh();setNotice('Черновик чека удалён.')}catch(e){setError(errorText(e));setDeleting(null)}finally{setBusy(false)}}
+  const addedTime = (r: {created_at: string}) => Date.parse(r.created_at) || 0
+  const purchaseDay = (r: {review_payload?: {date?: string}}) => r.review_payload?.date?.slice(0, 10) || ''
+  const history = [...list].sort((a, b) => {
+    const byPurchase = purchaseDay(b).localeCompare(purchaseDay(a))
+    return (historySort === 'purchase' ? byPurchase : 0) || addedTime(b) - addedTime(a)
+  })
   const canDelete=(r:any)=>r.can_edit!==false&&r.ocr_status!=='CONFIRMED'
   const status=(r:any)=>r.ocr_status==='CONFIRMED'?'Расходы сохранены':r.ocr_status==='AWAITING_DATA'?'Ожидаем данные чека':r.ocr_status==='COMPLETED'?'Проверьте позиции':'Нужна проверка'
   const qrMessage=receipt?.qr_state==='WAITING'?'QR-код прочитан. Ожидаем электронный чек с позициями. Запрос повторится автоматически.':receipt?.qr_state==='READY'?'Получены позиции электронного чека. Проверьте категории и подтвердите расходы.':receipt?.qr_state==='NOT_CONFIGURED'?(items.length
@@ -368,7 +375,31 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':'Подтвердить расходы'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
     </div>}
   </section>
-  <section className="card"><Head title="История чеков"/>{list.length?list.map(r=><div key={r.id} className="f-row f-receipt-history"><button className="f-history f-history-open" disabled={busy} onClick={()=>void open(r.id)}><div className="f-copy"><strong>{r.review_payload?.merchant||r.file_name||'Чек'}</strong><small>{r.review_payload?.date?dateLabel(r.review_payload.date):`Загружен ${dateLabel(r.created_at)}`} · {status(r)}</small></div><span>›</span></button>{canDelete(r)&&<button className="f-icon danger" aria-label={`Удалить черновик ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}</div>):<Empty>Загруженных чеков пока нет.</Empty>}</section>
+  <section className="card">
+    <Head title="История чеков"/>
+    {history.length ? <>
+      <div className="f-segment" role="group" aria-label="Сортировка чеков">
+        <button type="button" aria-pressed={historySort==='purchase'} onClick={()=>setHistorySort('purchase')}>По дате покупки</button>
+        <button type="button" aria-pressed={historySort==='added'} onClick={()=>setHistorySort('added')}>По дате добавления</button>
+      </div>
+      {history.map(r=>{
+        const opened = receipt?.id === r.id
+        const day = purchaseDay(r)
+        const historyDate = historySort==='added' ? `Добавлен ${dateLabel(r.created_at)}` : day ? dateLabel(day) : 'Дата покупки не указана'
+        return <div key={r.id} className={`f-row f-receipt-history${opened?' f-receipt-history-opened':''}`}>
+          <button type="button" className="f-history f-history-open" aria-current={opened?'true':undefined} disabled={busy} onClick={()=>void open(r.id)}>
+            <div className="f-copy">
+              <strong>{r.review_payload?.merchant||r.file_name||'Чек'}</strong>
+              <small>{historyDate} · {status(r)}</small>
+              {opened&&<small className="f-receipt-open-label">Открыт</small>}
+            </div>
+            <span aria-hidden="true">›</span>
+          </button>
+          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить черновик ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
+        </div>
+      })}
+    </>:<Empty>Загруженных чеков пока нет.</Empty>}
+  </section>
   {showBackToTop&&<button type="button" className="f-receipt-back-to-top" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>}
   {deleting&&<Modal title="Удалить черновик?" onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>Фото и распознанные позиции этого черновика будут удалены.</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':'Удалить черновик'}</button></div></div></Modal>}
   {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><div className="f-field f-receipt-editor-category"><span>Категория</span><CategorySelect receiptItem={editItem.name} categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
