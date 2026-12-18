@@ -516,11 +516,19 @@ class FinanceCoreController extends FinanceBaseController
     public function deleteReceipt(Request $request, string $receipt): JsonResponse
     {
         $m = $this->viewMembership($request);
-        DB::transaction(function () use ($m, $receipt) {
+        $deleteConfirmed = $request->boolean('confirmed');
+        DB::transaction(function () use ($m, $receipt, $deleteConfirmed) {
             $row = DB::table('receipts')->where('id', $receipt)->where('family_id', $m->family_id)->whereNull('deleted_at')->lockForUpdate()->first();
-            abort_unless($row, 404, 'Черновик уже удалён или недоступен.');
-            abort_unless($m->role === 'ADMIN' || $row->uploaded_by === $m->user_id, 403, 'Удалить черновик может его автор или администратор семьи.');
-            abort_if($row->ocr_status === 'CONFIRMED', 409, 'Чек уже подтверждён. Расходы по нему сохранены.');
+            abort_unless($row, 404, 'Чек уже удалён или недоступен.');
+            abort_unless($m->role === 'ADMIN' || $row->uploaded_by === $m->user_id, 403, 'Удалить чек может его автор или администратор семьи.');
+            if ($row->ocr_status === 'CONFIRMED') {
+                abort_unless($deleteConfirmed, 409, 'Подтвердите удаление чека и связанных расходов.');
+                DB::table('finance_transactions')
+                    ->where('family_id', $m->family_id)
+                    ->where('receipt_id', $receipt)
+                    ->where('type', 'EXPENSE')
+                    ->delete();
+            }
             DB::table('receipts')->where('id', $receipt)->update([
                 'deleted_at' => now(), 'updated_at' => now(), 'image_data' => null,
                 'ocr_text' => null, 'review_payload' => null, 'ai_result' => null,

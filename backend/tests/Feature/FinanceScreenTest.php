@@ -167,7 +167,7 @@ class FinanceScreenTest extends TestCase
         $this->assertDatabaseCount('finance_transactions', 0);
     }
 
-    public function test_author_can_delete_own_draft_but_not_a_confirmed_receipt(): void
+    public function test_confirmed_receipt_deletion_requires_explicit_confirmation(): void
     {
         $this->actingAs($this->member);
         $id = $this->upload();
@@ -177,6 +177,16 @@ class FinanceScreenTest extends TestCase
         $this->postJson("/api/v1/finance/receipts/$id/confirm", ['date'=>'2026-10-20','total'=>99.9,'items'=>[['name'=>'Молоко','qty'=>1,'price'=>99.9,'category'=>'Покупки']]])->assertCreated();
         $this->deleteJson("/api/v1/finance/receipts/$id")->assertConflict();
         $this->getJson("/api/v1/finance/receipts/$id")->assertOk();
+        $this->assertDatabaseCount('finance_transactions', 1);
+
+        $this->postJson('/api/v1/finances', [
+            'type'=>'EXPENSE','category'=>'Покупки','amount'=>125,'occurred_on'=>'2026-10-20',
+        ])->assertCreated();
+        $this->actingAs($this->member)->deleteJson("/api/v1/finance/receipts/$id?confirmed=1")->assertForbidden();
+        $this->actingAs($this->admin)->deleteJson("/api/v1/finance/receipts/$id?confirmed=1")->assertNoContent();
+        $this->getJson("/api/v1/finance/receipts/$id")->assertNotFound();
+        $this->assertDatabaseMissing('finance_transactions', ['receipt_id'=>$id]);
+        $this->assertDatabaseHas('finance_transactions', ['amount'=>125,'receipt_id'=>null]);
         $this->assertDatabaseCount('finance_transactions', 1);
     }
 
