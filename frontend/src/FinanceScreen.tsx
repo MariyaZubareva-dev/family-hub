@@ -188,6 +188,8 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
   const [admin,setAdmin]=useState(false), [scope,setScope]=useState<'family'|'personal'>('family')
   const [error,setError]=useState(''), [notice,setNotice]=useState(''), [loading,setLoading]=useState(true)
   const [tx,setTx]=useState<null|{type:Kind;category?:string}>(null), [addingCategory,setAddingCategory]=useState(false)
+  const [editingCategory,setEditingCategory]=useState<Category|null>(null)
+  const [deletingCategory,setDeletingCategory]=useState<Category|null>(null)
   const [categoryName,setCategoryName]=useState(''), [categoryError,setCategoryError]=useState(''), [saving,setSaving]=useState(false)
   const [search,setSearch]=useState(''), [selected,setSelected]=useState<string|null>(null)
   const refresh=async()=>{
@@ -203,18 +205,64 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
   useEffect(()=>{if(initialExpense&&!loading&&!error){setTx({type:'EXPENSE'});onInitialExpenseConsumed?.()}},[initialExpense,loading,error])
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),7000);return()=>clearTimeout(t)},[notice])
   const done=(text:string)=>{setNotice(text);void refresh()}
-  const rememberCategory=(category:Category)=>setCategories(rows=>[...rows.filter(c=>c.id!==category.id),category].sort((a,b)=>a.name.localeCompare(b.name,'ru')))
-  const rows=categories.filter(c=>(c.transaction_type||'EXPENSE')===kind && c.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()))
+  const rememberCategory=(category:Category)=>{
+    setCategories(rows=>[...rows.filter(c=>c.id!==category.id),category])
+    void request('/finance/categories').then(({data})=>setCategories(data)).catch(()=>{})
+  }
+  const categoryGroup=categories.filter(c=>(c.transaction_type||'EXPENSE')===kind)
+  const rows=categoryGroup.filter(c=>c.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   const ranked:any[]=analytics?.ranked||[]
   const income=Number(analytics?.total_income)||0, expense=Number(analytics?.total_expense)||0
   const incomeRows=transactions.filter(t=>t.type==='INCOME'&&inPeriod(t.occurred_on,incomePeriod))
-  const createCategory=async(e:FormEvent)=>{
-    e.preventDefault();if(saving)return;setSaving(true);setCategoryError('')
-    try {const j=await request('/finance/categories','POST',{name:categoryName.trim(),transaction_type:kind});setCategories(c=>[...c,j.data].sort((a,b)=>a.name.localeCompare(b.name,'ru')));setAddingCategory(false);setCategoryName('');setNotice('Категория «'+j.data.name+'» добавлена.')}catch(err){setCategoryError(errorText(err))}finally{setSaving(false)}
+  const closeCategoryForm=()=>{
+    setAddingCategory(false)
+    setEditingCategory(null)
+  }
+  const saveCategory=async(e:FormEvent)=>{
+    e.preventDefault()
+    if(saving||!categoryName.trim())return
+    setSaving(true);setCategoryError('')
+    try {
+      const body={name:categoryName.trim(),transaction_type:kind}
+      const {data}=editingCategory
+        ? await request('/finance/categories/'+editingCategory.id,'PATCH',body)
+        : await request('/finance/categories','POST',body)
+      closeCategoryForm()
+      if(editingCategory){
+        if(selected===editingCategory.name)setSelected(data.name)
+        done('Название категории сохранено.')
+      }else{
+        done('Категория «'+data.name+'» добавлена.')
+      }
+    }catch(err){setCategoryError(errorText(err))}finally{setSaving(false)}
+  }
+  const deleteCategory=async()=>{
+    if(saving||!deletingCategory)return
+    setSaving(true);setCategoryError('')
+    try{
+      await request('/finance/categories/'+deletingCategory.id,'DELETE')
+      setCategories(list=>list.filter(c=>c.id!==deletingCategory.id))
+      setDeletingCategory(null)
+      done('Категория «'+deletingCategory.name+'» удалена из списка.')
+    }catch(err){setCategoryError(errorText(err))}finally{setSaving(false)}
+  }
+  const moveCategory=async(index:number,direction:-1|1)=>{
+    if(saving||search.trim())return
+    const target=index+direction
+    if(target<0||target>=categoryGroup.length)return
+    const previousIds=categoryGroup.map(c=>c.id)
+    const ids=[...previousIds]
+    ids.splice(target,0,...ids.splice(index,1))
+    setSaving(true);setError('');setNotice('')
+    try{
+      const {data}=await request('/finance/categories/order','PATCH',{transaction_type:kind,category_ids:ids,previous_ids:previousIds})
+      setCategories(list=>[...list.filter(c=>(c.transaction_type||'EXPENSE')!==kind),...data])
+      setNotice('Порядок категорий сохранён.')
+    }catch(err){setError(errorText(err))}finally{setSaving(false)}
   }
   const periodControl=<div className="f-segment" aria-label="Период">{[['month','Месяц'],['3m','3 мес.'],['6m','6 мес.'],['year','Год']].map(([value,label])=><button key={value} aria-pressed={period===value} onClick={()=>{setPeriod(value);setSelected(null)}}>{label}</button>)}</div>
   return <div className="finance-page">
-    <div className="section-title"><h2>Финансы</h2><button className="f-icon" aria-label="Обновить финансы" disabled={loading} onClick={()=>void refresh()}>↻</button></div>
+    <div className="section-title"><h2>Финансы</h2><button className="f-icon" aria-label="Обновить финансы" disabled={loading||saving} onClick={()=>void refresh()}>↻</button></div>
     <div className="f-segment" aria-label="Область финансов"><button aria-pressed={scope==='family'} onClick={()=>setScope('family')}>Семейные</button><button aria-pressed={scope==='personal'} onClick={()=>setScope('personal')}>Мои</button></div>
     {scope==='family'&&<div className="f-tabs" role="tablist" aria-label="Разделы финансов">{tabs.map(([key,label])=><button role="tab" id={`finance-tab-${key}`} aria-selected={tab===key} aria-controls={`finance-panel-${key}`} key={key} onClick={()=>{setTab(key);setError('');setNotice('')}}>{label}</button>)}</div>}
     <Message text={error} error/><Message text={notice}/>
@@ -242,10 +290,26 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
       {!incomeRows.length&&<Empty>Доходов за этот период пока нет.</Empty>}
       {incomeRows.length>incomeLimit&&<button className="button secondary" onClick={()=>setIncomeLimit(n=>n+20)}>Показать ещё</button>}
     </section>}
-    {tab==='categories'&&<section className="card"><Head title="Категории"><Help text={admin?'Здесь создаются категории. Операции вносятся во вкладке «Обзор». Доходы и расходы используют отдельные списки.':'Категории создаёт администратор семьи. Операции можно вносить во вкладке «Обзор».'}/></Head>
+    {tab==='categories'&&<section className="card"><Head title="Категории"><Help text={admin?'Стрелки меняют порядок отдельно для доходов и расходов. Чтобы переместить категорию, очистите поиск.':'Категориями управляет администратор семьи.'}/></Head>
       <div className="f-segment"><button aria-pressed={kind==='EXPENSE'} onClick={()=>setKind('EXPENSE')}>Расходы</button><button aria-pressed={kind==='INCOME'} onClick={()=>setKind('INCOME')}>Доходы</button></div>
-      <div className="f-search"><input aria-label="Поиск категории" placeholder="Поиск категории" value={search} onChange={e=>setSearch(e.target.value)}/>{admin&&<button className="button secondary" onClick={()=>{setCategoryName('');setCategoryError('');setAddingCategory(true)}}>＋ Категория</button>}</div>
-      <div className="f-category-list">{rows.map(c=><div className="f-row" key={c.id}><span className="f-category-icon">{c.icon||'•'}</span><strong className="f-copy">{c.name}</strong><small>{kind==='INCOME'?'Доход':'Расход'}</small></div>)}</div>{!rows.length&&<Empty>Категории не найдены.</Empty>}
+      <div className="f-search"><input aria-label="Поиск категории" placeholder="Поиск категории" value={search} onChange={e=>setSearch(e.target.value)}/>{admin&&<button className="button secondary" disabled={saving||loading} onClick={()=>{setCategoryName('');setCategoryError('');setAddingCategory(true)}}>＋ Категория</button>}</div>
+      <div className="f-category-list">
+        {rows.map((c,index)=><div className="f-row" key={c.id}>
+          <span className="f-category-icon">{c.icon||'•'}</span>
+          <strong className="f-copy">{c.name}</strong>
+          {admin&&<div className="f-category-actions">
+            <button type="button" className="f-icon" aria-label={`Выше: ${c.name}`} disabled={saving||loading||!!search.trim()||index===0} onClick={()=>void moveCategory(index,-1)}>↑</button>
+            <button type="button" className="f-icon" aria-label={`Ниже: ${c.name}`} disabled={saving||loading||!!search.trim()||index===rows.length-1} onClick={()=>void moveCategory(index,1)}>↓</button>
+            <button type="button" className="f-icon" aria-label={`Изменить: ${c.name}`} disabled={saving||loading} onClick={()=>{
+              setCategoryName(c.name);setCategoryError('');setEditingCategory(c)
+            }}>✎</button>
+            <button type="button" className="f-icon danger" aria-label={`Удалить: ${c.name}`} disabled={saving||loading} onClick={()=>{
+              setCategoryError('');setDeletingCategory(c)
+            }}>×</button>
+          </div>}
+        </div>)}
+      </div>
+      {!rows.length&&<Empty>Категории не найдены.</Empty>}
     </section>}
     {tab==='receipts'&&<Receipts initialFile={initialReceiptFile} onConsumed={onReceiptConsumed} ready={!loading&&!error} categories={categories.filter(c=>c.transaction_type==='EXPENSE')} admin={admin} onCategoryCreated={rememberCategory} onSaved={done}/>}
     {tab==='cashback'&&<CashbackScreen initialFiles={initialCashbackFiles} onConsumed={onCashbackConsumed}/>}
@@ -254,21 +318,41 @@ export default function FinanceScreen({initialExpense=false,onInitialExpenseCons
     {tab==='overview'&&<SavingsFamilyHistory key={transactions.length+':'+analytics?.available_cash}/>}
     </div>}
     {tx&&<Transaction type={tx.type} categories={categories.filter(c=>c.transaction_type===tx.type)} admin={admin} onCategoryCreated={rememberCategory} onClose={()=>setTx(null)} onSaved={()=>{window.dispatchEvent(new Event('family-first-entry-saved'));setTx(null);done(tx.type==='INCOME'?'Доход сохранён.':'Расход сохранён.')}}/>}
-    {addingCategory&&<Modal title={kind==='INCOME'?'Категория дохода':'Категория расхода'} onClose={()=>setAddingCategory(false)} busy={saving}><form className="f-form" onSubmit={createCategory}><div className="f-form-fields"><Field label="Название"><input required maxLength={80} placeholder="Введите название" value={categoryName} onChange={e=>setCategoryName(e.target.value)} autoFocus/></Field></div><Message text={categoryError} error/><button className="button primary" disabled={saving||!categoryName.trim()}>{saving?'Сохраняем…':'Создать категорию'}</button></form></Modal>}
+    {(addingCategory||editingCategory)&&<Modal title={editingCategory?'Изменить категорию':kind==='INCOME'?'Категория дохода':'Категория расхода'} onClose={closeCategoryForm} busy={saving}>
+      <form className="f-form" onSubmit={saveCategory}>
+        <div className="f-form-fields"><Field label="Название"><input required maxLength={80} value={categoryName} onChange={e=>setCategoryName(e.target.value)} disabled={saving}/></Field></div>
+        <Message text={categoryError} error/>
+        <button className="button primary" disabled={saving||!categoryName.trim()}>{saving?'Сохраняем…':editingCategory?'Сохранить название':'Создать категорию'}</button>
+      </form>
+    </Modal>}
+    {deletingCategory&&<Modal title="Удалить категорию?" onClose={()=>setDeletingCategory(null)} busy={saving}>
+      <div className="f-form">
+        <p>«{deletingCategory.name}» исчезнет из списков выбора. Существующие операции и лимиты сохранятся.</p>
+        <Message text={categoryError} error/>
+        <div className="f-actions">
+          <button type="button" className="button secondary" disabled={saving} onClick={()=>setDeletingCategory(null)}>Отмена</button>
+          <button type="button" className="button primary f-danger-button" disabled={saving} onClick={()=>void deleteCategory()}>{saving?'Удаляем…':'Удалить категорию'}</button>
+        </div>
+      </div>
+    </Modal>}
   </div>
 }
 export function Transaction({type,categories,admin,onCategoryCreated,onClose,onSaved,existing}:{type:Kind;categories:Category[];admin:boolean;onCategoryCreated:(c:Category)=>void;onClose:()=>void;onSaved:()=>void;existing?:any}) {
+  const archivedCategory=existing?.category_id&&!categories.some(c=>c.id===existing.category_id)
+    ? {id:String(existing.category_id),name:String(existing.category),transaction_type:type}
+    : null
+  const options=archivedCategory?[...categories,archivedCategory]:categories
   const [amount,setAmount]=useState(existing?String(existing.amount):''),[category,setCategory]=useState(existing?.category_id||categories.find(c=>c.name===existing?.category)?.id||''),[date,setDate]=useState(existing?.occurred_on?.slice(0,10)||today()),[description,setDescription]=useState(existing?.description||''),[error,setError]=useState(''),[saving,setSaving]=useState(false)
   const [pots,setPots]=useState<any[]>([]),[pot,setPot]=useState(''),[reserve,setReserve]=useState(''),[potError,setPotError]=useState('')
   const requestKey=useRef(crypto.randomUUID()),lastBody=useRef('')
   useEffect(()=>{if(type==='INCOME'&&!existing){let active=true;request('/finance/personal').then(j=>{if(active)setPots((j.data?.pots||[]).filter((p:any)=>!p.archived_at))}).catch(()=>{if(active)setPotError('Не удалось загрузить копилки. Можно сохранить доход и отложить деньги позже.')});return()=>{active=false}}},[type])
   const submit=async(e:FormEvent)=>{e.preventDefault();if(saving)return;setSaving(true);setError('');try{
-    const c=categories.find(c=>c.id===category);if(!c)throw new Error('Выберите категорию.')
+    const c=options.find(c=>c.id===category);if(!c)throw new Error('Выберите категорию.')
     const body={type,amount:Number(amount),category:c.name,category_id:c.id,occurred_on:date,description,...(pot?{savings_pot_id:pot,savings_amount:Number(reserve)}:{})}
     const text=JSON.stringify(body);if(lastBody.current&&lastBody.current!==text)requestKey.current=crypto.randomUUID();lastBody.current=text
     await request(existing?`/finances/${existing.id}`:'/finances',existing?'PATCH':'POST',{...body,...(!existing?{request_key:requestKey.current}:{})});onSaved()
   }catch(e){setError(errorText(e))}finally{setSaving(false)}}
-  return <Modal title={existing?'Редактировать доход':type==='INCOME'?'Новый доход':'Новый расход'} onClose={onClose} busy={saving}><form className="f-form" onSubmit={submit}><div className="f-form-fields"><Field label="Сумма, ₽"><input type="number" inputMode="decimal" required min="0.01" max="9999999999.99" step="0.01" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field><Field label="Категория"><CategorySelect categories={categories} type={type} admin={admin} value={category} onSelect={c=>setCategory(c.id)} onCreated={onCategoryCreated} required disabled={saving}/></Field><div className="f-form-pair"><Field label={type==='INCOME'?'Дата дохода':'Дата расхода'}><input type="date" required value={date} onChange={e=>setDate(e.target.value)}/>{type==='INCOME'&&<small className="muted">Можно указать прошедшую дату. Дата внесения сохранится отдельно.</small>}</Field><Field label="Заметка"><input maxLength={255} placeholder="Необязательно" value={description} onChange={e=>setDescription(e.target.value)}/></Field></div>
+  return <Modal title={existing?'Редактировать доход':type==='INCOME'?'Новый доход':'Новый расход'} onClose={onClose} busy={saving}><form className="f-form" onSubmit={submit}><div className="f-form-fields"><Field label="Сумма, ₽"><input type="number" inputMode="decimal" required min="0.01" max="9999999999.99" step="0.01" placeholder="0" value={amount} onChange={e=>setAmount(e.target.value)} autoFocus/></Field><Field label="Категория"><CategorySelect categories={options} type={type} admin={admin} value={category} onSelect={c=>setCategory(c.id)} onCreated={onCategoryCreated} required disabled={saving}/></Field><div className="f-form-pair"><Field label={type==='INCOME'?'Дата дохода':'Дата расхода'}><input type="date" required value={date} onChange={e=>setDate(e.target.value)}/>{type==='INCOME'&&<small className="muted">Можно указать прошедшую дату. Дата внесения сохранится отдельно.</small>}</Field><Field label="Заметка"><input maxLength={255} placeholder="Необязательно" value={description} onChange={e=>setDescription(e.target.value)}/></Field></div>
     {type==='INCOME'&&!existing&&pots.length>0&&<><Field label="Отложить в копилку"><select value={pot} onChange={e=>setPot(e.target.value)}><option value="">Весь доход — в бюджет</option>{pots.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>{pot&&<Field label="Отложить, ₽"><input type="number" inputMode="decimal" min="0.01" max={Number(amount)||0} step="0.01" required value={reserve} onChange={e=>setReserve(e.target.value)}/></Field>}</>}
     </div>{pot&&<p className="muted">Из этого дохода семье останется {money(Math.max(0,Number(amount)-Number(reserve)))}.</p>}{existing&&<p className="muted">Изменение дохода пересчитает доступную семье сумму. Ранее сделанные переводы в копилки сохранятся — их можно вернуть отдельно.</p>}{potError&&<p role="status">{potError}</p>}<Message text={error} error/><button className="button primary" disabled={saving}>{saving?'Сохраняем…':type==='INCOME'?'Сохранить доход':'Сохранить расход'}</button></form></Modal>
 }
@@ -284,34 +368,44 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const consumedFile=useRef<File|null>(null)
   const receiptStart = useRef<HTMLElement>(null)
   const [openedFromHistory, setOpenedFromHistory] = useState(false)
-  const [oldestFirst, setOldestFirst] = useState(false)
   const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
-  const [showBackToTop, setShowBackToTop] = useState(false)
-  useEffect(() => {
-    const update = () => setShowBackToTop(window.scrollY > 240)
-    update()
-    window.addEventListener('scroll', update, {passive:true})
-    return () => window.removeEventListener('scroll', update)
-  }, [])
-
+  const [historyOrder, setHistoryOrder] = useState<Record<'purchase' | 'added', 'newest' | 'oldest'>>({purchase: 'newest', added: 'newest'})
   const backToTop = () => {
     receiptStart.current?.focus({preventScroll:true})
     window.scrollTo({top:0, behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
   }
+  const backToTopButton = <button type="button" className="button ghost" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>
   const [dirty,setDirty]=useState(false)
   const [metadataReviewed,setMetadataReviewed]=useState(false)
   const reviewStatusId=useId()
   const [list,setList]=useState<any[]>([]),[receipt,setReceipt]=useState<any>(null),[items,setItems]=useState<Item[]>([])
   const [receiptTotal,setReceiptTotal]=useState(''),[editIndex,setEditIndex]=useState<number|null>(null),[editMeta,setEditMeta]=useState(false),[deleting,setDeleting]=useState<any>(null)
   const [merchant,setMerchant]=useState(''),[date,setDate]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
-  const refresh=async()=>{try{const j=await request('/finance/receipts');setList(j.data||[])}catch(e){setError(errorText(e))}}
-  useRealtimeRefresh('finance',refresh,busy||!!receipt)
+  const refresh=async()=>{
+    try{
+      const j=await request('/finance/receipts')
+      const rows=j.data||[]
+      setList(rows)
+      setReceipt((current:any)=>current?.ocr_status==='CONFIRMED'&&!rows.some((row:any)=>row.id===current.id)?null:current)
+    }catch(e){setError(errorText(e))}
+  }
+  useRealtimeRefresh('finance',refresh,busy||!!deleting||!!receipt&&receipt.ocr_status!=='CONFIRMED')
   useEffect(()=>{void refresh()},[])
   const select=(r:any)=>{
     setDirty(false)
     setMetadataReviewed(false)
     const p=r.review_payload||r.ai_result?.parsed||r.ai_result?.review_payload||{}
-    setReceipt(r);setEditIndex(null);setEditMeta(false);setReceiptTotal(p.receipt_total!=null?String(p.receipt_total):p.total!=null?String(p.total):'');setMerchant(p.merchant||'');setDate(p.date?.slice(0,10)||'');setItems((p.items||[]).map((it:any)=>{const c=categories.find(c=>c.id===it.category_id||c.name===it.category)||(!it.category_needs_review?(categories.find(c=>c.name==='Покупки')||categories[0]):undefined);return {name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,needs_review:!!it.needs_review,category_needs_review:!!it.category_needs_review,excluded_duplicate:!!it.excluded_duplicate,category:c?.name||(it.category_needs_review?'':'Покупки'),category_id:c?.id}}));setError('');setNotice('')
+    setReceipt(r);setEditIndex(null);setEditMeta(false)
+    setReceiptTotal(p.receipt_total!=null?String(p.receipt_total):p.total!=null?String(p.total):'')
+    setMerchant(p.merchant||'');setDate(p.date?.slice(0,10)||'')
+    setItems((p.items||[]).map((it:any)=>{
+      const saved=categories.find(c=>c.id===it.category_id)||categories.find(c=>c.name===it.category)
+      const needsCategory=!!it.category_needs_review||!!it.category_id&&!saved
+      const category=saved||(!needsCategory?(categories.find(c=>c.name==='Покупки')||categories[0]):undefined)
+      return {excluded_duplicate:!!it.excluded_duplicate,name:it.name||'',qty:Number(it.qty)||0,price:Number(it.price)||0,needs_review:!!it.needs_review,
+        category_needs_review:needsCategory,category:category?.name||(r.ocr_status==='CONFIRMED'?it.category||'':needsCategory?'':'Покупки'),category_id:category?.id}
+    }))
+    setError('');setNotice('')
   }
   const upload=async(file:File)=>{if(busy)return;setBusy(true);setError('');try{const image=await preparePhoto(file);const j=await request('/finance/receipts','POST',{file_name:file.name,mime_type:image.slice(5,image.indexOf(';')),image_data:image});setOpenedFromHistory(false);select(j.data);if(j.data.duplicate)setNotice('Этот чек уже загружен в семье. Открыли сохранённый чек — повторные расходы не созданы.');await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   useEffect(()=>{if(initialFile&&ready&&consumedFile.current!==initialFile){consumedFile.current=initialFile;void upload(initialFile);onConsumed?.()}},[initialFile,ready])
@@ -359,37 +453,35 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
   const retry=async()=>{if(busy)return;setBusy(true);setError('');try{select((await request(`/finance/receipts/${receipt.id}/retry`,'POST',{})).data);await refresh()}catch(e){setError(errorText(e))}finally{setBusy(false)}}
-  const deletingConfirmed = deleting?.ocr_status === 'CONFIRMED'
-  const remove = async () => {
-    if (busy || !deleting) return
+  const remove=async()=>{
+    if(busy||!deleting)return
     setBusy(true);setError('');setNotice('')
-    try {
-      await request(`/finance/receipts/${deleting.id}${deletingConfirmed?'?confirmed=1':''}`, 'DELETE')
-      if (receipt?.id === deleting.id) {setReceipt(null);setItems([])}
+    try{
+      await request(`/finance/receipts/${deleting.id}`,'DELETE')
+      if(receipt?.id===deleting.id){setReceipt(null);setItems([])}
+      setList(rows=>rows.filter(row=>row.id!==deleting.id))
       setDeleting(null)
-      await refresh()
-      if (deletingConfirmed) onSaved('Чек и связанные расходы удалены.')
+      if(deleting.ocr_status==='CONFIRMED')onSaved('Чек и расходы по нему удалены.')
       else setNotice('Черновик чека удалён.')
-    } catch (e) {
-      setError(errorText(e));setDeleting(null)
-    } finally {setBusy(false)}
+      await refresh()
+    }catch(e){setError(errorText(e));setDeleting(null)}finally{setBusy(false)}
   }
   const addedTime = (r: {created_at: string}) => Date.parse(r.created_at) || 0
   const purchaseDay = (r: {review_payload?: {date?: string}}) => r.review_payload?.date?.slice(0, 10) || ''
   const history = [...list].sort((a, b) => {
-    const direction = oldestFirst ? 1 : -1
-    if (historySort === 'purchase') {
-      const first = purchaseDay(a), second = purchaseDay(b)
-      if (Boolean(first) !== Boolean(second)) return first ? -1 : 1
-      if (first !== second) return direction * first.localeCompare(second)
+    const direction = historyOrder[historySort] === 'newest' ? -1 : 1
+    if(historySort==='purchase'){
+      const aDay = purchaseDay(a)
+      const bDay = purchaseDay(b)
+      if(Boolean(aDay)!==Boolean(bDay))return aDay ? -1 : 1
+      if(aDay!==bDay)return direction * aDay.localeCompare(bDay)
     }
     return direction * (addedTime(a) - addedTime(b))
   })
-  const canDelete=(r:any)=>r.can_edit!==false
+  const canDelete=(r:any)=>r.can_edit===true
+  const deletingSaved = deleting?.ocr_status === 'CONFIRMED'
   const status=(r:any)=>r.ocr_status==='CONFIRMED'?'Расходы сохранены':r.ocr_status==='AWAITING_DATA'?'Ожидаем данные чека':r.ocr_status==='COMPLETED'?'Проверьте позиции':'Нужна проверка'
-  const qrMessage=receipt?.qr_state==='WAITING'?'QR-код прочитан. Ожидаем электронный чек с позициями. Запрос повторится автоматически.':receipt?.qr_state==='READY'?'Получены позиции электронного чека. Проверьте категории и подтвердите расходы.':receipt?.qr_state==='NOT_CONFIGURED'?(items.length
-    ? 'QR-код прочитан: сумма и дата взяты из него. Проверьте позиции по чеку.'
-    : 'QR-код прочитан: сумма и дата взяты из него. Для получения списка товаров по QR нужно подключить сервис электронных чеков.'):receipt?.qr_state==='UNSUPPORTED'?'Это чек возврата или другой операции. Его нельзя сохранить как расход по покупке.':receipt?.qr_state==='ACCESS_ERROR'?'Сервис не принял ключ доступа. Попросите администратора проверить настройку распознавания чеков.':receipt?.qr_state==='LIMIT_EXCEEDED'?'Достигнут лимит запросов сервиса чеков. Сумма и дата сохранены из QR-кода. Можно заполнить позиции вручную или повторить запрос после восстановления лимита.':receipt?.qr_state==='INVALID_QR'?'Сервис не подтвердил реквизиты чека. Попробуйте другое фото или заполните позиции вручную.':['INVALID_DATA','UNAVAILABLE'].includes(receipt?.qr_state)?'Не удалось получить полный электронный чек. Повторите запрос позже или заполните позиции вручную.':''
+  const qrMessage=receipt?.qr_state==='WAITING'?'QR-код прочитан. Ожидаем электронный чек с позициями. Запрос повторится автоматически.':receipt?.qr_state==='READY'?'Получены позиции электронного чека. Проверьте категории и подтвердите расходы.':receipt?.qr_state==='NOT_CONFIGURED'?'QR-код прочитан: сумма и дата взяты из него. Позиции распознаны по фото — проверьте их.':receipt?.qr_state==='UNSUPPORTED'?'Это чек возврата или другой операции. Его нельзя сохранить как расход по покупке.':receipt?.qr_state==='ACCESS_ERROR'?'Сервис не принял ключ доступа. Попросите администратора проверить настройку распознавания чеков.':receipt?.qr_state==='LIMIT_EXCEEDED'?'Достигнут лимит запросов сервиса чеков. Сумма и дата сохранены из QR-кода. Можно заполнить позиции вручную или повторить запрос после восстановления лимита.':receipt?.qr_state==='INVALID_QR'?'Сервис не подтвердил реквизиты чека. Попробуйте другое фото или заполните позиции вручную.':['INVALID_DATA','UNAVAILABLE'].includes(receipt?.qr_state)?'Не удалось получить полный электронный чек. Повторите запрос позже или заполните позиции вручную.':''
   const editItem=editIndex===null?null:items[editIndex]
   const inlineReceipt = openedFromHistory && receipt && history.some(r => r.id === receipt.id)
   const topReceipt = receipt && !inlineReceipt
@@ -415,8 +507,9 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       {!confirmed&&includedItems.length>0&&<ReceiptRegularMatches key={receipt.id} items={includedItems} date={date} disabled={busy||!date||metadataNeedsReview}/>}
       {!confirmed&&items.some(i=>i.category_needs_review)&&<div className="f-row"><small>Есть позиции без точного подбора категории.</small><Help label="Как проверить категории чека" text="Проверьте категории товаров: при неоднозначном названии оставлена общая категория или пустое поле. Выберите подходящую из списка. Подтверждённый выбор будет учтён для такого же товара в следующих чеках семьи."/></div>}
       {!confirmed&&<div className="f-receipt-tools"><button className="button ghost" disabled={busy} onClick={()=>{setItems(rows=>[...rows,{name:'',qty:1,price:0,category:categories.find(c=>c.name==='Покупки')?.name||categories[0]?.name||'Покупки',category_id:categories.find(c=>c.name==='Покупки')?.id||categories[0]?.id}]);setEditIndex(items.length)}}>＋ Позиция</button><button className="button ghost" disabled={busy} onClick={()=>void retry()}>{busy?'Распознаём…':'Распознать ещё раз'}</button></div>}
-      <div className="f-receipt-total"><div><span>Итого по позициям</span><b>{receipt.qr_state==='WAITING'&&!items.length?'—':money(total)}</b></div>{excludedCount>0&&<div><span>К учёту · исключено позиций: {excludedCount}</span><b>{money(accountedTotal)}</b></div>}{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?(includedItems.length?'Расходы по чеку сохранены.':'Чек сохранён без новых расходов.'):confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
+      <div className="f-receipt-total"><div><span>{excludedCount ? 'Итого к учёту' : 'Итого по позициям'}</span><b>{items.length?money(accountedTotal):'—'}</b></div>{excludedCount>0&&<div><span>Исключено позиций: {excludedCount}</span>{confirmed&&<small>Итог на чеке: {money(expected ?? total)}</small>}</div>}{!confirmed&&<Field label="Итог на чеке, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="Введите сумму с чека" value={receiptTotal} disabled={busy} aria-invalid={expected===null||expected<=0} aria-describedby={reviewStatusId} onChange={e=>{setDirty(true);setReceiptTotal(e.target.value);if(metadataReason==='TOTAL_UNCERTAIN')setMetadataReviewed(true)}}/></Field>}<small id={reviewStatusId} aria-live="polite" className={receipt.qr_state==='WAITING'&&!items.length||balanced&&validItems?'f-positive':'danger'}>{finalized?(includedItems.length?'Расходы по чеку сохранены.':'Чек сохранён без новых расходов.'):confirmed?'Изменить и подтвердить этот чек может его автор или администратор семьи.':reviewMessage}</small>{!confirmed&&problemIndex>=0&&<button className="f-review-fix" disabled={busy} onClick={()=>setEditIndex(problemIndex)}>Проверить позицию {problemIndex+1} →</button>}</div>
       {!confirmed&&<div className="f-receipt-submit"><button className="button primary" disabled={busy||!validItems||!balanced} aria-describedby={reviewStatusId} onClick={()=>void save(true)}>{busy?'Сохраняем…':includedItems.length?'Подтвердить расходы':'Сохранить без расходов'}</button><button className="button ghost" disabled={busy} onClick={()=>void save(false)}>Черновик</button></div>}
+    {backToTopButton}
   </div>
   return <div className="f-stack f-receipts"><section className="card" ref={receiptStart} tabIndex={-1}><Head title={topReceipt?'Проверка чека':'Чеки'}><div className="f-actions"><Help text="По фискальному QR получаем электронный чек. Линейный штрихкод магазина его не заменяет: такой чек читается по тексту на фото. Снимайте один чек целиком, сверху, не закрывая товары и итог. Расходы создаются после проверки позиций. Для исправления нажмите на карандаш у товара; сумма позиций должна совпасть с итогом чека."/>{topReceipt&&<button className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button>}</div></Head>
     {!topReceipt&&<div className="f-receipt-upload">{[{label:'Сфотографировать чек',camera:true},{label:'Выбрать из галереи',camera:false}].map(({label,camera})=><label key={label} className={`button ${camera?'primary':'secondary'} f-upload ${busy?'f-disabled':''}`}>{busy?'Обрабатываем…':label}<input aria-label={camera?'Сфотографировать чек':'Фото чека'} type="file" accept="image/jpeg,image/png,image/webp" capture={camera?'environment':undefined} disabled={busy} onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void upload(f)}}/></label>)}</div>}
@@ -431,11 +524,12 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
         <button type="button" aria-pressed={historySort==='added'} onClick={()=>setHistorySort('added')}>По дате добавления</button>
       </div>
       <div className="f-segment" role="group" aria-label="Порядок чеков">
-        <button type="button" aria-pressed={!oldestFirst} onClick={()=>setOldestFirst(false)}>Сначала новые</button>
-        <button type="button" aria-pressed={oldestFirst} onClick={()=>setOldestFirst(true)}>Сначала старые</button>
+        <button type="button" aria-pressed={historyOrder[historySort]==='newest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'newest'}))}>От новых к старым</button>
+        <button type="button" aria-pressed={historyOrder[historySort]==='oldest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'oldest'}))}>От старых к новым</button>
       </div>
       {history.map(r=>{
         const opened = receipt?.id === r.id
+        const amount = receiptHistoryAmount(r.review_payload)
         const expanded = opened && inlineReceipt
         const panelId = `receipt-review-${r.id}`
         const day = purchaseDay(r)
@@ -447,9 +541,10 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
               <small>{historyDate} · {status(r)}</small>
               {opened&&<small className="f-receipt-open-label">Открыт</small>}
             </div>
+            {amount!==null&&<b style={{whiteSpace:'nowrap',flexShrink:0}}>{money(amount)}</b>}
             <span aria-hidden="true">{expanded?'⌄':'›'}</span>
           </button>
-          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить ${r.ocr_status==='CONFIRMED'?'чек':'черновик'} ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>⌫</button>}
+          {canDelete(r)&&<button type="button" className="f-icon danger" aria-label={`Удалить ${r.ocr_status==='CONFIRMED'?'чек':'черновик'} ${r.review_payload?.merchant||r.file_name||'чека'}`} disabled={busy} onClick={()=>setDeleting(r)}>{r.ocr_status==='CONFIRMED' ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg> : '⌫'}</button>}
         </div>
         {expanded&&<section id={panelId} className="f-receipt-history-details" aria-label="Детали чека">
           <Head title="Проверка чека"><button type="button" className="f-icon" disabled={busy} aria-label="Закрыть чек" onClick={closeReceipt}>×</button></Head>
@@ -460,12 +555,23 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       })}
     </>:<Empty>Загруженных чеков пока нет.</Empty>}
   </section>
-  {showBackToTop&&<button type="button" className="f-receipt-back-to-top" onClick={backToTop}><span aria-hidden="true">↑</span> Наверх</button>}
-  {deleting&&<Modal title={deletingConfirmed?'Удалить подтверждённый чек?':'Удалить черновик?'} onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>{deletingConfirmed?'Чек и связанные с ним расходы будут удалены. Суммы в бюджете и графиках пересчитаются.':'Фото и распознанные позиции этого черновика будут удалены.'}</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':deletingConfirmed?'Удалить чек и расходы':'Удалить черновик'}</button></div></div></Modal>}
+  {!receipt&&history.length>0&&backToTopButton}
+  {deleting&&<Modal title={deletingSaved?'Удалить сохранённый чек?':'Удалить черновик?'} onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>{deletingSaved?'Чек, его позиции и созданные по нему расходы будут удалены без восстановления.':'Фото и распознанные позиции этого черновика будут удалены.'}</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':deletingSaved?'Удалить чек':'Удалить черновик'}</button></div></div></Modal>}
   {editItem&&editIndex!==null&&<Modal title={`Позиция ${editIndex+1}`} onClose={()=>setEditIndex(null)}><div className="f-form"><div className="f-form-fields"><Field label={`Товар ${editIndex+1}`}><textarea rows={3} maxLength={255} value={editItem.name} onChange={e=>update(editIndex,{name:e.target.value})}/></Field><div className="f-receipt-quantity-price"><Field label="Количество"><input type="number" inputMode="decimal" min="0.001" step="0.001" value={editItem.qty} onChange={e=>update(editIndex,{qty:Number(e.target.value)})}/></Field><Field label="Цена, ₽"><input type="number" inputMode="decimal" min="0.01" step="0.01" value={editItem.price} onChange={e=>update(editIndex,{price:Number(e.target.value)})}/></Field></div><div className="f-field f-receipt-editor-category"><span>Категория</span><CategorySelect receiptItem={editItem.name} categories={categories} admin={admin} value={editItem.category_id||''} onSelect={c=>update(editIndex,{category:c.name,category_id:c.id})} onCreated={onCategoryCreated}/></div></div><div className="f-actions"><button className="button primary" onClick={()=>{update(editIndex,{needs_review:false});setEditIndex(null)}}>Готово</button><button className="button ghost danger" onClick={()=>{setItems(rows=>rows.filter((_,i)=>i!==editIndex));setEditIndex(null)}}>Удалить позицию</button></div></div></Modal>}
   {editMeta&&<Modal title="Данные чека" onClose={()=>setEditMeta(false)}><div className="f-form"><div className="f-form-fields"><Field label="Магазин"><input maxLength={255} value={merchant} onChange={e=>setMerchant(e.target.value)}/></Field><Field label="Дата покупки"><input type="date" value={date} onChange={e=>setDate(e.target.value)}/></Field></div><button className="button primary" onClick={()=>{if(metadataReason==='DATE_UNCERTAIN')setMetadataReviewed(true);setEditMeta(false)}}>Готово</button></div></Modal>}
   </div>
 }
+function receiptHistoryAmount(payload?: {receipt_total?:number|string|null;total?:number|string|null;items?:Item[]}) {
+  if (!payload) return null
+  const items = payload.items || []
+  if (items.some(item => item.excluded_duplicate)) {
+    return items.reduce((sum, item) => item.excluded_duplicate ? sum : sum + Math.round(item.qty * item.price * 100), 0) / 100
+  }
+  const total = payload.receipt_total ?? payload.total
+  if (total != null && total !== '' && Number.isFinite(Number(total))) return Number(total)
+  return items.length ? items.reduce((sum, item) => sum + Math.round(item.qty * item.price * 100), 0) / 100 : null
+}
+
 function possibleReceiptDuplicates(
   history: {id:string;ocr_status:string;review_payload?:{merchant?:string;date?:string;items?:Item[]}}[],
   receiptId: string, merchant: string, date: string, items: Item[],
@@ -542,6 +648,7 @@ function ReceiptRegularMatches({items,date,disabled}:{items:Item[];date:string;d
 function Credits({admin}:{admin:boolean}) {
   const [credits,setCredits]=useState<any[]>([]),[selected,setSelected]=useState(''),[adding,setAdding]=useState(false),[editCredit,setEditCredit]=useState(false)
   const [loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState('')
+  const [hasLoaded,setHasLoaded]=useState(false)
   const [deleting,setDeleting]=useState<{id:string;name:string}|null>(null)
   const [removing,setRemoving]=useState(false),[removeError,setRemoveError]=useState('')
   const remove=async()=>{
@@ -554,12 +661,12 @@ function Credits({admin}:{admin:boolean}) {
       await refresh()
     }catch(e){setRemoveError(errorText(e))}finally{setRemoving(false)}
   }
-  const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[])}catch(e){setError(errorText(e))}finally{setLoading(false)}}
+  const refresh=async()=>{setLoading(true);try{const j=await request('/credits');setCredits(j.data||[]);setHasLoaded(true);setError('')}catch(e){setError(errorText(e))}finally{setLoading(false)}}
   useRealtimeRefresh('finance',refresh,loading||adding||editCredit||!!deleting)
   useEffect(()=>{void refresh()},[])
   const credit=credits.find(c=>c.id===selected)||credits[0]
   return <div className="f-stack credits-screen"><Message text={error} error/><Message text={notice}/><section className="card"><Head title="Кредиты">{admin?<><button className="button secondary" onClick={()=>setAdding(true)}>＋ Добавить</button>{credit&&<button className="credit-icon-button" aria-label="Изменить условия кредита" onClick={()=>setEditCredit(true)}><CreditActionIcon kind="edit"/></button>}</>:<Help text="Кредиты и досрочные платежи добавляет администратор семьи."/>}</Head>
-    {loading&&!credits.length?<Empty>Загружаем кредиты…</Empty>:credits.length?<div className="f-credit-list">{credits.map(c=><button key={c.id} className="f-credit" aria-pressed={credit?.id===c.id} onClick={()=>{setSelected(c.id);setError('');setNotice('')}}><span className="credit-identity"><strong>{c.name||'Кредит'}</strong><small>{c.type==='INSTALLMENT'?'Рассрочка':'Кредит'}{Number(c.annual_rate)>0?' · '+Number(c.annual_rate)+'%':''} · {c.term_months} мес.</small></span></button>)}</div>:<Empty>Кредиты и рассрочки пока не добавлены.</Empty>}
+    {loading&&!hasLoaded?<Empty>Загружаем кредиты…</Empty>:credits.length?<div className="f-credit-list">{credits.map(c=><button key={c.id} className="f-credit" aria-pressed={credit?.id===c.id} onClick={()=>{setSelected(c.id);setError('');setNotice('')}}><span className="credit-identity"><strong>{c.name||'Кредит'}</strong><small>{c.type==='INSTALLMENT'?'Рассрочка':'Кредит'}{Number(c.annual_rate)>0?' · '+Number(c.annual_rate)+'%':''} · {c.term_months} мес.</small></span></button>)}</div>:<Empty>Кредиты и рассрочки пока не добавлены.</Empty>}
 
   </section>
 
@@ -590,16 +697,36 @@ function AddCredit({onClose,onSaved,existing}:{onClose:()=>void;onSaved:(id:stri
 }
 function Budget({categories,admin,onCategoryCreated,onSaved,income,expense}:{categories:Category[];admin:boolean;onCategoryCreated:(c:Category)=>void;onSaved:(s:string)=>void;periodControl:ReactNode;income:number;expense:number}) {
   const [month,setMonth]=useState(today().slice(0,7)),[budget,setBudget]=useState<any>(null),[limit,setLimit]=useState(''),[limits,setLimits]=useState<Record<string,string>>({})
-  const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false)
-  const load=async()=>{setLoaded(false);setError('');try{const [year,m]=month.split('-');const j=await request(`/finance/budgets/${year}/${Number(m)}`),b=j.data?.budget;setBudget(b);setLimit(b?.total_limit!=null?String(b.total_limit):'');setLimits(Object.fromEntries((b?.categories||[]).map((c:any)=>[c.category_id,String(c.limit_amount)])))}catch(e){setError(errorText(e))}finally{setLoaded(true)}}
+  const [editing,setEditing]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[loadedMonth,setLoadedMonth]=useState('')
+  const requestId=useRef(0)
+  const load=async()=>{
+    const version=++requestId.current
+    try{
+      const [year,m]=month.split('-')
+      const j=await request(`/finance/budgets/${year}/${Number(m)}`)
+      if(version!==requestId.current)return
+      const next=j.data?.budget
+      setBudget(next)
+      setLimit(next?.total_limit!=null?String(next.total_limit):'')
+      setLimits(Object.fromEntries((next?.categories||[]).map((c:any)=>[c.category_id,String(c.limit_amount)])))
+      setError('')
+      setLoadedMonth(month)
+    }catch(e){
+      if(version===requestId.current)setError(errorText(e))
+    }
+  }
   useRealtimeRefresh('finance',load,busy||editing)
-  useEffect(()=>{void load()},[month])
+  useEffect(()=>{void load();return()=>{requestId.current++}},[month])
   const save=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{await request('/finance/budgets/save','POST',{year:Number(month.slice(0,4)),month:Number(month.slice(5,7)),total_limit:Number(limit),categories:Object.entries(limits).filter(([,value])=>value!=='').map(([category_id,value])=>({category_id,limit_amount:Number(value)}))});setEditing(false);await load();onSaved('Лимиты бюджета сохранены.')}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   const hasLimit=!!budget?.id||Number(budget?.total_limit)>0
-  const selectedCategories=categories.filter(c=>Object.hasOwn(limits,c.id))
+  const selectedCategories=[
+    ...categories,
+    ...(budget?.categories||[]).filter((entry:{category_id:string})=>!categories.some(c=>c.id===entry.category_id))
+      .map((entry:{category_id:string;name:string})=>({id:entry.category_id,name:entry.name+' (в архиве)'})),
+  ].filter(c=>Object.hasOwn(limits,c.id))
   const availableCategories=categories.filter(c=>!Object.hasOwn(limits,c.id))
   const closeEditor=()=>{setEditing(false);void load()}
-  return <div className="f-stack f-budget"><section className="card"><Head title="Бюджет на месяц"><Help text="Лимиты задаются здесь. Доходы, расходы и чеки вносятся в соответствующих вкладках. Общий лимит и лимиты категорий настраивает администратор."/></Head><div className="f-budget-month"><Field label="Месяц"><input type="month" required value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setEditing(false)}}}/></Field></div><Message text={editing?'':error} error/>{!loaded?<Empty>Загружаем бюджет…</Empty>:<><div className="f-metrics f-budget-summary"><div><small>Общий лимит</small><strong>{hasLimit?money(budget.total_limit):'Не задан'}</strong></div><div><small>Потрачено</small><strong>{money(budget?.spent_amount)}</strong></div><div><small>Осталось</small><strong className={hasLimit?(budget.available_amount<0?'danger':'f-positive'):''}>{hasLimit?money(budget.available_amount):'—'}</strong></div></div>{admin&&<button className="button secondary" onClick={()=>{setError('');setEditing(true)}}>Настроить лимиты</button>}
+  return <div className="f-stack f-budget"><section className="card"><Head title="Бюджет на месяц"><Help text="Лимиты задаются здесь. Доходы, расходы и чеки вносятся в соответствующих вкладках. Общий лимит и лимиты категорий настраивает администратор."/></Head><div className="f-budget-month"><Field label="Месяц"><input type="month" required value={month} onChange={e=>{if(e.target.value){setMonth(e.target.value);setEditing(false)}}}/></Field></div><Message text={editing?'':error} error/>{loadedMonth!==month?(error?null:<Empty>Загружаем бюджет…</Empty>):<><div className="f-metrics f-budget-summary"><div><small>Общий лимит</small><strong>{hasLimit?money(budget.total_limit):'Не задан'}</strong></div><div><small>Потрачено</small><strong>{money(budget?.spent_amount)}</strong></div><div><small>Осталось</small><strong className={hasLimit?(budget.available_amount<0?'danger':'f-positive'):''}>{hasLimit?money(budget.available_amount):'—'}</strong></div></div>{admin&&<button className="button secondary" onClick={()=>{setError('');setEditing(true)}}>Настроить лимиты</button>}
     {(budget?.categories||[]).map((c:any)=><div className="f-row" key={c.category_id}><strong className="f-copy">{c.name}</strong><div className="f-number"><b>{money(c.spent_amount)}</b><small>из {money(c.limit_amount)}</small></div></div>)}</>}
   </section><section className="card"><Head title="Выбранный период обзора"><Help text="Эти суммы соответствуют периоду, выбранному во вкладке «Обзор». Лимиты выше всегда относятся к выбранному месяцу бюджета."/></Head><div className="f-row"><span>Доходы</span><b>{money(income)}</b></div><div className="f-row"><span>Расходы</span><b>{money(expense)}</b></div><div className="f-row"><span>Разница за период</span><b>{money(income-expense)}</b></div></section>
   {editing&&<Modal title="Лимиты бюджета" onClose={closeEditor} busy={busy}><form className="f-form f-budget-editor" onSubmit={save}><div className="f-form-fields"><Field label="Общий лимит, ₽"><input type="number" min="0" step="0.01" inputMode="decimal" required placeholder="0" value={limit} onChange={e=>setLimit(e.target.value)}/></Field><div className="f-budget-limits-head"><strong>По категориям</strong><Help text="Добавляйте только категории, для которых нужен отдельный лимит. Суммы указываются в рублях. Удаление строки убирает лимит категории после сохранения. Общий лимит действует независимо от лимитов категорий."/></div>
