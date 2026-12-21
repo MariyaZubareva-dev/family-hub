@@ -1,7 +1,7 @@
 import { CreditFromPdf } from './CreditPdfUpload'
 import { useRealtimeRefresh } from './lib/realtime'
 import { familyHeaders } from './lib/browserAuth'
-import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type ReactNode, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import './finance.css'
 import CashbackScreen from './CashbackScreen'
@@ -368,6 +368,8 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const consumedFile=useRef<File|null>(null)
   const receiptStart = useRef<HTMLElement>(null)
   const [openedFromHistory, setOpenedFromHistory] = useState(false)
+  const [visibleReceiptCount, setVisibleReceiptCount] = useState(30)
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [historySort, setHistorySort] = useState<'purchase' | 'added'>('purchase')
   const [historyOrder, setHistoryOrder] = useState<Record<'purchase' | 'added', 'newest' | 'oldest'>>({purchase: 'newest', added: 'newest'})
   const backToTop = () => {
@@ -383,11 +385,11 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   const [merchant,setMerchant]=useState(''),[date,setDate]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('')
   const refresh=async()=>{
     try{
-      const j=await request('/finance/receipts')
+      const j=await request('/finance/receipts?summary=1')
       const rows=j.data||[]
       setList(rows)
       setReceipt((current:any)=>current?.ocr_status==='CONFIRMED'&&!rows.some((row:any)=>row.id===current.id)?null:current)
-    }catch(e){setError(errorText(e))}
+    }catch(e){setError(errorText(e))}finally{setHistoryLoading(false)}
   }
   useRealtimeRefresh('finance',refresh,busy||!!deleting||!!receipt&&receipt.ocr_status!=='CONFIRMED')
   useEffect(()=>{void refresh()},[])
@@ -468,7 +470,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
   }
   const addedTime = (r: {created_at: string}) => Date.parse(r.created_at) || 0
   const purchaseDay = (r: {review_payload?: {date?: string}}) => r.review_payload?.date?.slice(0, 10) || ''
-  const history = [...list].sort((a, b) => {
+  const history = useMemo(() => [...list].sort((a, b) => {
     const direction = historyOrder[historySort] === 'newest' ? -1 : 1
     if(historySort==='purchase'){
       const aDay = purchaseDay(a)
@@ -477,13 +479,15 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
       if(aDay!==bDay)return direction * aDay.localeCompare(bDay)
     }
     return direction * (addedTime(a) - addedTime(b))
-  })
+  }), [list, historySort, historyOrder])
+  const openReceiptIndex = openedFromHistory ? history.findIndex(r => r.id === receipt?.id) : -1
+  const visibleHistory = history.slice(0, Math.max(visibleReceiptCount, openReceiptIndex + 1))
   const canDelete=(r:any)=>r.can_edit===true
   const deletingSaved = deleting?.ocr_status === 'CONFIRMED'
   const status=(r:any)=>r.ocr_status==='CONFIRMED'?'Расходы сохранены':r.ocr_status==='AWAITING_DATA'?'Ожидаем данные чека':r.ocr_status==='COMPLETED'?'Проверьте позиции':'Нужна проверка'
   const qrMessage=receipt?.qr_state==='WAITING'?'QR-код прочитан. Ожидаем электронный чек с позициями. Запрос повторится автоматически.':receipt?.qr_state==='READY'?'Получены позиции электронного чека. Проверьте категории и подтвердите расходы.':receipt?.qr_state==='NOT_CONFIGURED'?'QR-код прочитан: сумма и дата взяты из него. Позиции распознаны по фото — проверьте их.':receipt?.qr_state==='UNSUPPORTED'?'Это чек возврата или другой операции. Его нельзя сохранить как расход по покупке.':receipt?.qr_state==='ACCESS_ERROR'?'Сервис не принял ключ доступа. Попросите администратора проверить настройку распознавания чеков.':receipt?.qr_state==='LIMIT_EXCEEDED'?'Достигнут лимит запросов сервиса чеков. Сумма и дата сохранены из QR-кода. Можно заполнить позиции вручную или повторить запрос после восстановления лимита.':receipt?.qr_state==='INVALID_QR'?'Сервис не подтвердил реквизиты чека. Попробуйте другое фото или заполните позиции вручную.':['INVALID_DATA','UNAVAILABLE'].includes(receipt?.qr_state)?'Не удалось получить полный электронный чек. Повторите запрос позже или заполните позиции вручную.':''
   const editItem=editIndex===null?null:items[editIndex]
-  const inlineReceipt = openedFromHistory && receipt && history.some(r => r.id === receipt.id)
+  const inlineReceipt = openReceiptIndex >= 0
   const topReceipt = receipt && !inlineReceipt
   const review = receipt&&<div className="f-receipt-review">
       <Message text={qrMessage}/>
@@ -527,7 +531,7 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
         <button type="button" aria-pressed={historyOrder[historySort]==='newest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'newest'}))}>От новых к старым</button>
         <button type="button" aria-pressed={historyOrder[historySort]==='oldest'} onClick={()=>setHistoryOrder(order=>({...order,[historySort]:'oldest'}))}>От старых к новым</button>
       </div>
-      {history.map(r=>{
+      {visibleHistory.map(r=>{
         const opened = receipt?.id === r.id
         const amount = receiptHistoryAmount(r.review_payload)
         const expanded = opened && inlineReceipt
@@ -553,7 +557,9 @@ function Receipts({categories,admin,onCategoryCreated,onSaved,initialFile,onCons
         </section>}
         </div>
       })}
-    </>:<Empty>Загруженных чеков пока нет.</Empty>}
+      {visibleHistory.length < history.length && <button type="button" className="button ghost"
+        onClick={() => setVisibleReceiptCount(visibleHistory.length + 30)}>Показать ещё чеки</button>}
+    </>:<Empty>{historyLoading ? 'Загружаем чеки…' : 'Загруженных чеков пока нет.'}</Empty>}
   </section>
   {!receipt&&history.length>0&&backToTopButton}
   {deleting&&<Modal title={deletingSaved?'Удалить сохранённый чек?':'Удалить черновик?'} onClose={()=>setDeleting(null)} busy={busy}><div className="f-form"><p>{deletingSaved?'Чек, его позиции и созданные по нему расходы будут удалены без восстановления.':'Фото и распознанные позиции этого черновика будут удалены.'}</p><div className="f-actions"><button className="button secondary" disabled={busy} onClick={()=>setDeleting(null)}>Отмена</button><button className="button primary f-danger-button" disabled={busy} onClick={()=>void remove()}>{busy?'Удаляем…':deletingSaved?'Удалить чек':'Удалить черновик'}</button></div></div></Modal>}

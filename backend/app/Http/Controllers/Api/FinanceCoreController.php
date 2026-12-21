@@ -287,7 +287,36 @@ class FinanceCoreController extends FinanceBaseController
     // ---- Receipts: v07 N-expenses flow ----
     public function receipts(Request $request): JsonResponse {
         $m=$this->viewMembership($request);
-        $rows = DB::table('receipts')->where('family_id',$m->family_id)->whereNull('deleted_at')->orderByDesc('created_at')->get()->map(function($x) use ($m){
+        $query = DB::table('receipts')->where('family_id', $m->family_id)
+            ->whereNull('deleted_at')->orderByDesc('created_at');
+        if ($request->boolean('summary')) {
+            $rows = $query->get(['id', 'file_name', 'created_at', 'ocr_status', 'uploaded_by', 'review_payload'])
+                ->map(function ($receipt) use ($m) {
+                    $review = json_decode($receipt->review_payload ?? '', true);
+                    $summary = is_array($review) ? array_intersect_key($review, array_flip([
+                        'merchant', 'date', 'receipt_total', 'total',
+                    ])) : null;
+                    if (isset($review['items']) && is_array($review['items'])) {
+                        $summary['items'] = array_map(fn (array $item) => array_intersect_key($item, array_flip([
+                            'name', 'qty', 'price', 'excluded_duplicate',
+                        ])), array_filter($review['items'], 'is_array'));
+                        $summary['items'] = array_values($summary['items']);
+                    }
+
+                    return [
+                        'id' => $receipt->id,
+                        'file_name' => $receipt->file_name,
+                        'created_at' => $receipt->created_at,
+                        'ocr_status' => $receipt->ocr_status,
+                        'can_edit' => $m->role === 'ADMIN' || $receipt->uploaded_by === $m->user_id,
+                        'review_payload' => $summary,
+                    ];
+                });
+
+            return response()->json(['data' => $rows]);
+        }
+
+        $rows = $query->get()->map(function($x) use ($m){
             $arr = (array)$x;
             $arr['ai_result'] = null;
             $arr['can_edit'] = $m->role === 'ADMIN' || $x->uploaded_by === $m->user_id;
